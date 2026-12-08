@@ -1,0 +1,18 @@
+[Unit]
+Description=Samsung TV HTTP control API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=pi
+WorkingDirectory=/opt/samsung-tv-controller
+Environment=TV_IP=169.254.77.2
+Environment=TV_MAC=60:95:78:f4:3c:49
+# Shared secret clients must send as X-API-Key. Leave unset for an open LAN API.
+# Environment=TV_API_KEY=change-me
+ExecStart=/opt/samsung-tv-controller/.venv/bin/uvicorn api:app --host 0.0.0.0 --port 8000
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
