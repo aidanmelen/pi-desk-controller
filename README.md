@@ -5,26 +5,30 @@ Control a Samsung TV over the local network (or a direct Ethernet link) with
 
 ## Install
 
-Needs Python 3.9 or newer.
+Managed with [uv](https://docs.astral.sh/uv/). It reads `.python-version`,
+fetches Python 3.12 if needed, and creates `.venv` from the locked versions in
+`uv.lock`.
 
 ```sh
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
+uv sync
 ```
 
 ## Usage
 
 ```sh
-./tv.py info          # model, power state and MAC addresses (also a connection test)
-./tv.py on            # wake the TV with Wake-on-LAN
-./tv.py off           # turn the TV off (does nothing if it is already off)
-./tv.py hdmi N        # switch straight to HDMI input N (1-4)
-./tv.py inputs        # list the TV's inputs; * marks the current one
-./tv.py toggle        # switch between HDMI 1 and HDMI 2
-./tv.py next-hdmi     # step to the next source
-./tv.py source        # open the TV's input menu
-./tv.py key KEY_NAME  # send any remote key, e.g. KEY_VOLUP
+uv run tv info          # model, power state and MAC addresses (also a connection test)
+uv run tv on            # wake the TV with Wake-on-LAN
+uv run tv off           # turn the TV off (does nothing if it is already off)
+uv run tv hdmi N        # switch straight to HDMI input N (1-4)
+uv run tv inputs        # list the TV's inputs; * marks the current one
+uv run tv toggle        # switch between HDMI 1 and HDMI 2
+uv run tv next-hdmi     # step to the next source
+uv run tv source        # open the TV's input menu
+uv run tv key KEY_NAME  # send any remote key, e.g. KEY_VOLUP
 ```
+
+`uv sync` also puts the `tv` command in `.venv/bin`, so `.venv/bin/tv info`
+works without the `uv run` prefix.
 
 The first connection shows an Allow prompt on the TV. Accept it with the remote;
 the pairing token is then saved to `~/.config/samsungtv/token` and later runs
@@ -61,7 +65,7 @@ Raspberry Pi that reaches the TV over LAN. The machines plugged into the TV's
 HDMI ports then control it over HTTP instead of needing their own pairing.
 
 ```sh
-.venv/bin/uvicorn api:app --host 0.0.0.0 --port 8000
+uv run uvicorn api:app --host 0.0.0.0 --port 8000
 ```
 
 Interactive docs live at `/docs`.
@@ -107,11 +111,14 @@ the server's own listening socket.
 
 ```sh
 sudo rsync -a --exclude .venv ./ /opt/samsung-tv-controller/
-python3 -m venv /opt/samsung-tv-controller/.venv
-/opt/samsung-tv-controller/.venv/bin/pip install -r /opt/samsung-tv-controller/requirements.txt
+cd /opt/samsung-tv-controller && sudo uv sync --frozen
 sudo cp deploy/samsung-tv-api.service /etc/systemd/system/
 sudo systemctl enable --now samsung-tv-api
 ```
+
+`--frozen` installs exactly what `uv.lock` records, so the Pi runs the versions
+you tested here. The unit starts `.venv/bin/uvicorn` directly and does not need
+`uv` on its PATH.
 
 Edit the unit's `Environment=` lines for your TV's IP and MAC first. The very
 first request that controls the TV shows an Allow prompt on the TV itself —
