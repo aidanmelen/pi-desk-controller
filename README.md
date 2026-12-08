@@ -5,6 +5,8 @@ Control a Samsung TV over the local network (or a direct Ethernet link) with
 
 ## Install
 
+Needs Python 3.9 or newer.
+
 ```sh
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
@@ -41,6 +43,8 @@ variables.
 | `TV_IFACE`      | `en9`              | Network port the TV cable is plugged into (macOS only).       |
 | `TV_STEP_DELAY` | `1.5`              | Seconds between key presses when stepping through sources.    |
 | `TV_DEBUG`      | unset              | Set to any value to print the quick-settings channel traffic. |
+| `TV_API_KEY`    | unset              | API only: shared secret clients send as `X-API-Key`.          |
+| `TV_PIN_IFACE`  | unset              | API only: set to `1` to pin sockets to `TV_IFACE` on macOS.   |
 
 On macOS the script pins its IPv4 traffic to `TV_IFACE` with `IP_BOUND_IF`, so an
 always-on VPN does not swallow the link-local route to the TV.
@@ -82,6 +86,11 @@ curl http://pi.local:8000/inputs
 curl -X POST http://pi.local:8000/inputs/hdmi/2
 curl -X POST http://pi.local:8000/key/KEY_VOLUP
 ```
+
+Responses are JSON. Failures come back as `503` when the TV is unreachable,
+`504` when it never reports itself on after the wake packets, `400` for a key
+name that is not `KEY_SOMETHING`, `401` for a bad `X-API-Key`, and `422` for an
+HDMI number outside 1-4.
 
 The TV accepts one control connection at a time, so the app serialises requests
 behind a lock. `POST /power/on` blocks for up to ~25 seconds while the TV boots.
