@@ -3,6 +3,43 @@
 Control a Samsung TV over the local network (or a direct Ethernet link) with
 [`samsungtvws`](https://github.com/xchwarze/samsung-tv-ws-api).
 
+The TV never needs internet access. That is the point of this project: the TV
+stays off the internet, talks only to the host it is cabled to, and is driven
+entirely from the local network — no Samsung account, no cloud round trip, no
+phone app.
+
+## TV setup
+
+Tested on a Samsung S90H (QN55S90HAEXZA). Two things have to be set on the TV
+itself before anything here works.
+
+**1. Turn on IP control.** Network > Expert Settings > IP Remote, set to on.
+This is what lets the TV accept the websocket connection these commands use.
+
+**2. Give the TV a fixed address.** Go to Network > Network Settings > Wired.
+While the TV runs its connection test, press **Cancel**. That lands on the
+"Connection verification canceled" screen, which is the only place the manual
+address fields are reachable. Choose **IP Settings** there and set the IP
+address, subnet mask, gateway and DNS server to match the host the TV is
+cabled to.
+
+The TV needs all four fields, even on a direct cable where some of them have
+nothing real to point at. What this repo was tested against:
+
+| Field       | Value            | Notes                                               |
+| ----------- | ---------------- | --------------------------------------------------- |
+| IP address  | `169.254.77.2`   | The `TV_IP` default. Any fixed address works.        |
+| Subnet mask | `255.255.0.0`    | Matches the link-local range.                        |
+| Gateway     | the host's address | No router on a direct link, so point it at the host. |
+| DNS server  | the host's address | Same; the TV never needs real DNS for this.          |
+
+Point `TV_IP` at whatever you chose. The host reaches a `169.254.x.x` TV over
+whichever interface carries the `169.254.0.0/16` route — on a direct cable that
+is the Ethernet port, which is what `TV_IFACE` pins traffic to on macOS.
+
+Confirm the TV answers with `uv run tv info` before going further; everything
+else depends on it.
+
 ## Install
 
 Managed with [uv](https://docs.astral.sh/uv/). It reads `.python-version`,
@@ -30,9 +67,16 @@ uv run tv key KEY_NAME  # send any remote key, e.g. KEY_VOLUP
 `uv sync` also puts the `tv` command in `.venv/bin`, so `.venv/bin/tv info`
 works without the `uv run` prefix.
 
-The first connection shows an Allow prompt on the TV. Accept it with the remote;
-the pairing token is then saved to `~/.config/samsungtv/token` and later runs
-connect silently.
+The first command you run pops a permission prompt on the TV asking whether to
+let the new device control it over the LAN. Pick **Allow** with the TV remote
+and you are good to go — the pairing token is saved to
+`~/.config/samsungtv/token` and every later run connects silently.
+
+The prompt waits about 60 seconds and only appears for commands that control
+the TV; `tv info` reads the unauthenticated info endpoint, so it answers
+without pairing. If you ever need to redo the pairing, delete the token file
+and, on the TV, remove the device under Device Connection Manager > Device
+List.
 
 ## Configuration
 
