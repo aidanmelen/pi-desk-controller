@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """Control a Samsung TV over a direct Ethernet link using samsungtvws.
 
+Installed as the `tv` command by `uv sync`; `python tv.py ...` works too.
+
 Commands:
-    tv.py info          show model, power state and MAC addresses (also a connection test)
-    tv.py on            wake the TV with Wake-on-LAN
-    tv.py off           turn the TV off (does nothing if it is already off)
-    tv.py hdmi N        switch straight to HDMI input N (1-4)
-    tv.py inputs        list the TV's inputs; * marks the current one
-    tv.py toggle        switch between HDMI 1 and HDMI 2
-    tv.py next-hdmi     step to the next source
-    tv.py source        open the TV's input menu
-    tv.py key KEY_NAME  send any remote key, e.g. KEY_VOLUP
+    tv info          show model, power state and MAC addresses (also a connection test)
+    tv on            wake the TV with Wake-on-LAN
+    tv off           turn the TV off (does nothing if it is already off)
+    tv hdmi N        switch straight to HDMI input N (1-4)
+    tv inputs        list the TV's inputs; * marks the current one
+    tv toggle        switch between HDMI 1 and HDMI 2
+    tv next-hdmi     step to the next source
+    tv source        open the TV's input menu
+    tv key KEY_NAME  send any remote key, e.g. KEY_VOLUP
 
 Settings can be changed here or overridden with environment variables.
 """
@@ -41,7 +43,7 @@ except ImportError:
     pass
 
 TV_IP = os.environ.get("TV_IP", "169.254.77.2")
-# The TV's wired MAC address, needed only for `on`. `tv.py info` shows it.
+# The TV's wired MAC address, needed only for `on`. `tv info` shows it.
 TV_MAC = os.environ.get("TV_MAC", "60:95:78:f4:3c:49")
 # Broadcast address of the direct-link network, for the wake packet.
 BROADCAST = os.environ.get("TV_BROADCAST", "169.254.255.255")
@@ -154,7 +156,7 @@ def cmd_on(_args) -> None:
         print("TV is already on.")
         return
     if not TV_MAC:
-        sys.exit("Set TV_MAC first: run `tv.py info` while the TV is on and copy the wired MAC.")
+        sys.exit("Set TV_MAC first: run `tv info` while the TV is on and copy the wired MAC.")
     for _ in range(3):
         send_wake_packet()
         time.sleep(0.5)

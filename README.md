@@ -42,7 +42,7 @@ variables.
 | Variable        | Default            | Meaning                                                      |
 | --------------- | ------------------ | ------------------------------------------------------------ |
 | `TV_IP`         | `169.254.77.2`     | The TV's address.                                             |
-| `TV_MAC`        | `60:95:78:f4:3c:49`| The TV's wired MAC, needed only for `on`. `tv.py info` shows it. |
+| `TV_MAC`        | `60:95:78:f4:3c:49`| The TV's wired MAC, needed only for `on`. `tv info` shows it. |
 | `TV_BROADCAST`  | `169.254.255.255`  | Broadcast address for the Wake-on-LAN packet.                 |
 | `TV_IFACE`      | `en9`              | Network port the TV cable is plugged into (macOS only).       |
 | `TV_STEP_DELAY` | `1.5`              | Seconds between key presses when stepping through sources.    |
