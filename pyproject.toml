@@ -11,6 +11,10 @@ dependencies = [
     "uvicorn[standard]>=0.27.0",
 ]
 
+[project.optional-dependencies]
+# Only the macOS sleep/wake example needs these.
+mac = ["pyobjc-framework-Cocoa>=10.0"]
+
 [project.scripts]
 tv = "tv:main"
 

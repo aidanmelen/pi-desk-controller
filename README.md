@@ -224,6 +224,13 @@ pairing, which lives in `~/.config/samsungtv/token`.
 does. Leave it off on the Pi: pinning every socket to one port would also pin
 the server's own listening socket.
 
+### A Mac that follows the TV
+
+`examples/mac-sleep-watch/` is a worked example of a client: a launchd agent
+that turns the TV off when the Mac sleeps and, on wake, turns it back on and
+switches to the Mac's HDMI input. It talks to this API over HTTP and never
+pairs with the TV itself. See the README in that directory.
+
 ### Run it as a service on the Pi
 
 ```sh
