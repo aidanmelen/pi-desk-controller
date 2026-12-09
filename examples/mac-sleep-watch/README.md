@@ -79,7 +79,7 @@ yours alone, and `never` if you only want the input switching.
 Useful for watching the log while you test:
 
 ```sh
-TV_API=http://192.168.1.219:8000 TV_PIN=208109 TV_HDMI=1 \
+TV_API=http://tv-pi.local:8000 TV_PIN=123456 TV_HDMI=1 \
   .venv/bin/python examples/mac-sleep-watch/tv_sleep_watch.py
 ```
 

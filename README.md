@@ -54,10 +54,10 @@ An example pair, nothing special about these numbers:
 
 | Field       | TV             | Host           |
 | ----------- | -------------- | -------------- |
-| IP address  | `169.254.77.2` | `169.254.77.1` |
+| IP address  | `169.254.1.2`  | `169.254.1.1`  |
 | Subnet mask | `255.255.0.0`  | `255.255.0.0`  |
-| Gateway     | `169.254.77.1` | —              |
-| DNS server  | `169.254.77.1` | —              |
+| Gateway     | `169.254.1.1`  | —              |
+| DNS server  | `169.254.1.1`  | —              |
 
 Either way, set `TV_IP` to the address you gave the TV — it is the one setting
 with no default, because only you know what you typed in. The TV itself shows
@@ -196,7 +196,7 @@ independently; whichever ones are configured must *all* match.
 saves it to `~/.config/samsungtv/api_pin`, and prints it once:
 
 ```
-Generated API PIN 208109, saved to /home/pi/.config/samsungtv/api_pin. Send it as the X-PIN header.
+Generated API PIN 123456, saved to /home/pi/.config/samsungtv/api_pin. Send it as the X-PIN header.
 ```
 
 It is reused across restarts, so clients keep working. Set `TV_PIN` to choose
@@ -211,7 +211,7 @@ systemd unit than a PIN is to type.
 
 ```sh
 export TV_API_KEY=...        # same name the server uses, to avoid mixing it up
-curl -H "X-PIN: 208109" -H "X-API-Key: $TV_API_KEY" http://pi.local:8000/inputs
+curl -H "X-PIN: $TV_PIN" -H "X-API-Key: $TV_API_KEY" http://pi.local:8000/inputs
 ```
 
 Both credentials are compared with `secrets.compare_digest`, so a wrong guess

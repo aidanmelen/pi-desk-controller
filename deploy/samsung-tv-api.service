@@ -12,7 +12,7 @@ Environment=TV_IP=192.168.1.50
 Environment=TV_MAC=00:00:00:00:00:00
 # Clients must send a PIN as X-PIN. Left unset, the service generates one on first
 # start and prints it to the journal. Set TV_PIN=off to turn the check off.
-# Environment="TV_PIN=4821"
+# Environment="TV_PIN=123456"
 # Optional second credential, sent as X-API-Key, for machine clients.
 # Environment="TV_API_KEY=change-me"
 ExecStart=/opt/samsung-tv-controller/.venv/bin/uvicorn api:app --host 0.0.0.0 --port 8000
