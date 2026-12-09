@@ -1,0 +1,12 @@
+[Unit]
+Description=Point the TV at this machine's HDMI input
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/samsungtv/client.env
+ExecStart=/opt/samsung-tv-controller/.venv/bin/python /opt/samsung-tv-controller/examples/switch-input-on-start/tv_switch_input.py
+
+[Install]
+WantedBy=multi-user.target
