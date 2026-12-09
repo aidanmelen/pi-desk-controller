@@ -7,12 +7,15 @@
 
     <key>ProgramArguments</key>
     <array>
-        <string>/bin/sh</string>
-        <string>-c</string>
-        <string>set -a; . "$HOME/.config/samsungtv/client.env"; set +a; exec /CHANGEME/samsung-tv-controller/.venv/bin/python /CHANGEME/samsung-tv-controller/examples/switch-input-on-start/tv_switch_input.py</string>
+        <!-- No shell wrapper: macOS would list the background item as "sh".
+             The script reads ~/.config/samsungtv/client.env itself. -->
+        <string>/CHANGEME/samsung-tv-controller/.venv/bin/python</string>
+        <string>/CHANGEME/samsung-tv-controller/examples/switch-input-on-start/tv_wake_watch.py</string>
     </array>
 
     <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
     <true/>
 
     <key>StandardOutPath</key>

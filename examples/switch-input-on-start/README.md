@@ -1,10 +1,22 @@
-# Switch the TV to this machine on startup
+# Point the TV at this machine
 
-One command, run once when the machine starts: if the TV is on and showing
-something else, it switches to this machine's HDMI input. It never turns the
-TV on or off — a TV that is off is left off.
+Whenever this machine comes back — login, waking from sleep, waking the screen,
+unlocking — the TV is turned on if it is off and switched to this machine's
+HDMI input. It never turns the TV off, and it does nothing when the TV is
+already showing this machine.
 
 It talks to `api.py` over HTTP, so this machine never pairs with the TV.
+
+On macOS this runs as a small resident agent, because macOS has no launchd
+trigger for waking. The agent listens for three notifications — system wake,
+screen wake and screen unlock — with a ten second debounce, since they often
+arrive together. Screen wake matters more than you would expect: a laptop
+driving the TV as an external display goes into clamshell mode rather than
+sleeping, so the system wake notification never fires.
+
+On Linux it is a plain oneshot unit that runs at boot. Add a
+`/usr/lib/systemd/system-sleep/` hook calling the same script if you want it on
+resume too.
 
 ## Settings
 
@@ -18,7 +30,12 @@ TV_HDMI=1
 ```
 
 `TV_API_KEY` too, if the API has one set. `TV_WAIT` (default 60) is how long to
-keep retrying while the network comes up.
+keep retrying while the network comes up, and `TV_POWER_ON=0` leaves a sleeping
+TV alone instead of waking it.
+
+The script reads this file itself, so the service does not need a shell wrapper
+— macOS would otherwise list the background item as "sh", which is both
+confusing and easy to deny by mistake. `TV_ENV_FILE` overrides the location.
 
 ## macOS
 
@@ -29,11 +46,15 @@ launchctl bootstrap gui/$UID ~/Library/LaunchAgents/com.samsung-tv-controller.sw
 cat /tmp/tv-switch-input.log
 ```
 
-It runs at login and exits. To run it again without logging out:
+It claims the TV at login and then stays resident waiting for wake. To make it
+run again on demand:
 
 ```sh
-launchctl kickstart gui/$UID/com.samsung-tv-controller.switch-input
+launchctl kickstart -k gui/$UID/com.samsung-tv-controller.switch-input
 ```
+
+macOS lists it under System Settings > General > Login Items & Extensions, as
+the Python interpreter it runs. It has to stay allowed there.
 
 ## Linux
 
@@ -49,6 +70,8 @@ Adjust the paths in the unit if the repository is not at
 ## Running it by hand
 
 ```sh
-set -a && . ~/.config/samsungtv/client.env && set +a
 .venv/bin/python examples/switch-input-on-start/tv_switch_input.py
 ```
+
+That performs one switch and exits, which is also what the Linux unit does.
+`tv_wake_watch.py` is the macOS wrapper that runs it on each wake.
