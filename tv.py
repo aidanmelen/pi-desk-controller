@@ -14,7 +14,9 @@ Commands:
     tv source        open the TV's input menu
     tv key KEY_NAME  send any remote key, e.g. KEY_VOLUP
 
-Settings can be changed here or overridden with environment variables.
+TV_IP must be set to the TV's address, and `on` additionally needs TV_MAC. Both are
+specific to your TV, so neither has a default. Other settings can be changed here or
+overridden with environment variables.
 """
 
 from __future__ import annotations
@@ -42,13 +44,17 @@ try:  # the TV uses a self-signed certificate, so skip the warning about it
 except ImportError:
     pass
 
-TV_IP = os.environ.get("TV_IP", "169.254.77.2")
+# Required: the address you gave the TV. There is no sensible default, since it depends
+# on your network. `tv info` is the quickest way to check that it answers.
+TV_IP = os.environ.get("TV_IP", "")
 # The TV's wired MAC address, needed only for `on`. `tv info` shows it.
-TV_MAC = os.environ.get("TV_MAC", "60:95:78:f4:3c:49")
-# Broadcast address of the direct-link network, for the wake packet.
-BROADCAST = os.environ.get("TV_BROADCAST", "169.254.255.255")
-# The Mac's network port that the TV cable is plugged into (the dock's Ethernet).
-TV_IFACE = os.environ.get("TV_IFACE", "en9")
+TV_MAC = os.environ.get("TV_MAC", "")
+# Where to send the wake packet. The all-ones broadcast reaches the local segment; set
+# TV_BROADCAST to the subnet's own broadcast address if your network drops it.
+BROADCAST = os.environ.get("TV_BROADCAST", "255.255.255.255")
+# Set this to the macOS network port the TV is cabled to (e.g. en9) when a VPN would
+# otherwise swallow the route. Empty means "use the routing table", which is usually right.
+TV_IFACE = os.environ.get("TV_IFACE", "")
 TOKEN_FILE = Path.home() / ".config" / "samsungtv" / "token"
 # This TV ignores the direct KEY_HDMI1-4 keys, so `hdmi N` jumps to the TV source with
 # KEY_TV and then presses "next source" (KEY_HDMI) this many times. Adjust if your
@@ -56,6 +62,14 @@ TOKEN_FILE = Path.home() / ".config" / "samsungtv" / "token"
 HDMI_STEPS = {1: 1, 2: 2, 3: 3, 4: 4}
 # Seconds to wait after each source change before pressing the next key.
 STEP_DELAY = float(os.environ.get("TV_STEP_DELAY", "1.5"))
+
+
+def require_tv_ip() -> None:
+    if not TV_IP:
+        sys.exit(
+            "Set TV_IP to the TV's address, e.g. TV_IP=192.168.1.50. The TV shows its "
+            "address under Network > Network Status."
+        )
 
 
 def pin_traffic_to_interface(name: str) -> None:
@@ -135,7 +149,8 @@ def send_wake_packet() -> None:
 def cmd_info(_args) -> None:
     info = device_info()
     if info is None:
-        sys.exit(f"Can't reach the TV at {TV_IP} through {TV_IFACE}. Check the cable and the TV's IP settings.")
+        through = f" through {TV_IFACE}" if TV_IFACE else ""
+        sys.exit(f"Can't reach the TV at {TV_IP}{through}. Check the cable and the TV's IP settings.")
     for label, key in [
         ("Name", "name"),
         ("Model", "modelName"),
@@ -156,7 +171,10 @@ def cmd_on(_args) -> None:
         print("TV is already on.")
         return
     if not TV_MAC:
-        sys.exit("Set TV_MAC first: run `tv info` while the TV is on and copy the wired MAC.")
+        sys.exit(
+            "Set TV_MAC to the TV's wired MAC address; `on` sends the wake packet to it. "
+            "Run `tv info` while the TV is on and copy the MAC it prints."
+        )
     for _ in range(3):
         send_wake_packet()
         time.sleep(0.5)
@@ -351,6 +369,7 @@ def main() -> None:
     key.add_argument("name")
     key.set_defaults(func=cmd_key)
     args = parser.parse_args()
+    require_tv_ip()
     pin_traffic_to_interface(TV_IFACE)
     try:
         args.func(args)

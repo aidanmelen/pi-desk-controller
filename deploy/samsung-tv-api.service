@@ -6,10 +6,15 @@ Wants=network-online.target
 [Service]
 User=pi
 WorkingDirectory=/opt/samsung-tv-controller
-Environment=TV_IP=169.254.77.2
-Environment=TV_MAC=60:95:78:f4:3c:49
-# Shared secret clients must send as X-API-Key. Leave unset for an open LAN API.
-# Environment=TV_API_KEY=change-me
+# Required: the address you gave the TV. The service refuses to start without it.
+Environment=TV_IP=192.168.1.50
+# The TV's wired MAC, needed only for POST /power/on. `tv info` prints it.
+Environment=TV_MAC=00:00:00:00:00:00
+# Clients must send a PIN as X-PIN. Left unset, the service generates one on first
+# start and prints it to the journal. Set TV_PIN=off to turn the check off.
+# Environment="TV_PIN=4821"
+# Optional second credential, sent as X-API-Key, for machine clients.
+# Environment="TV_API_KEY=change-me"
 ExecStart=/opt/samsung-tv-controller/.venv/bin/uvicorn api:app --host 0.0.0.0 --port 8000
 Restart=on-failure
 RestartSec=5

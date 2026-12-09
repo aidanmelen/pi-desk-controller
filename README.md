@@ -23,19 +23,51 @@ address fields are reachable. Choose **IP Settings** there and set the IP
 address, subnet mask, gateway and DNS server to match the host the TV is
 cabled to.
 
-The TV needs all four fields, even on a direct cable where some of them have
-nothing real to point at. What this repo was tested against:
+### What to put in those fields
 
-| Field       | Value            | Notes                                               |
-| ----------- | ---------------- | --------------------------------------------------- |
-| IP address  | `169.254.77.2`   | The `TV_IP` default. Any fixed address works.        |
-| Subnet mask | `255.255.0.0`    | Matches the link-local range.                        |
-| Gateway     | the host's address | No router on a direct link, so point it at the host. |
-| DNS server  | the host's address | Same; the TV never needs real DNS for this.          |
+The TV insists on all four, even where some have nothing real to point at.
+Which values depend on how the TV is wired.
 
-Point `TV_IP` at whatever you chose. The host reaches a `169.254.x.x` TV over
-whichever interface carries the `169.254.0.0/16` route — on a direct cable that
-is the Ethernet port, which is what `TV_IFACE` pins traffic to on macOS.
+**TV on the same LAN as the host** (both plugged into the same router or
+switch). Read the host's own settings and reuse them:
+
+```sh
+ipconfig getifaddr en0                              # macOS: host IP
+ipconfig getoption en0 subnet_mask                  # macOS: subnet mask
+route -n get default | awk '/gateway/{print $2}'    # macOS: gateway
+hostname -I                                         # Linux/Pi: host IP
+ip route | awk '/default/{print $3}'                # Linux/Pi: gateway
+```
+
+Give the TV a free address in that same subnet — same first three octets as
+the host, a last octet nothing else uses and outside the router's DHCP pool.
+With a host at `192.168.1.21/24` and a router at `192.168.1.1`, the TV might
+take `192.168.1.50`, mask `255.255.255.0`, gateway `192.168.1.1`. For DNS, put
+the host's address rather than the router's if you want the TV to have no path
+off the LAN at all.
+
+**TV cabled straight to the host**, with no router anywhere. Nothing hands out
+addresses, so pick a link-local pair yourself and set both ends by hand: the
+TV from the screen above, the host in its own network settings. Point the TV's
+gateway and DNS at the host, since there is nothing else to point them at.
+An example pair, nothing special about these numbers:
+
+| Field       | TV             | Host           |
+| ----------- | -------------- | -------------- |
+| IP address  | `169.254.77.2` | `169.254.77.1` |
+| Subnet mask | `255.255.0.0`  | `255.255.0.0`  |
+| Gateway     | `169.254.77.1` | —              |
+| DNS server  | `169.254.77.1` | —              |
+
+Either way, set `TV_IP` to the address you gave the TV — it is the one setting
+with no default, because only you know what you typed in. The TV itself shows
+what it ended up with under Network > Network Status, which is also where to
+look if the TV is already on your LAN and you only want to read its address
+rather than change it. From the host, `arp -an | grep -i <tv-mac>` finds it
+too, once something has talked to the TV.
+
+The TV complains that it cannot reach the internet from this screen. That is
+expected and does not stop anything here from working.
 
 Confirm the TV answers with `uv run tv info` before going further; everything
 else depends on it.
@@ -80,22 +112,32 @@ List.
 
 ## Configuration
 
-Defaults live at the top of `tv.py` and can be overridden with environment
-variables.
+`TV_IP` has no default — it is whatever address you gave the TV, so there is
+nothing sensible to guess. The others are either universal or safe to leave
+alone; set them at the top of `tv.py` or in the environment.
+
+```sh
+export TV_IP=192.168.1.50
+uv run tv info
+```
 
 | Variable        | Default            | Meaning                                                      |
 | --------------- | ------------------ | ------------------------------------------------------------ |
-| `TV_IP`         | `169.254.77.2`     | The TV's address.                                             |
-| `TV_MAC`        | `60:95:78:f4:3c:49`| The TV's wired MAC, needed only for `on`. `tv info` shows it. |
-| `TV_BROADCAST`  | `169.254.255.255`  | Broadcast address for the Wake-on-LAN packet.                 |
-| `TV_IFACE`      | `en9`              | Network port the TV cable is plugged into (macOS only).       |
+| `TV_IP`         | **required**       | The TV's address. Nothing runs without it.                    |
+| `TV_MAC`        | **required for `on`** | The TV's wired MAC. `tv info` prints it.                   |
+| `TV_BROADCAST`  | `255.255.255.255`  | Where the Wake-on-LAN packet goes.                            |
+| `TV_IFACE`      | unset              | macOS only: pin traffic to this port, e.g. `en9`, past a VPN. |
 | `TV_STEP_DELAY` | `1.5`              | Seconds between key presses when stepping through sources.    |
 | `TV_DEBUG`      | unset              | Set to any value to print the quick-settings channel traffic. |
 | `TV_API_KEY`    | unset              | API only: shared secret clients send as `X-API-Key`.          |
+| `TV_PIN`        | generated          | API only: PIN clients send as `X-PIN`. `off` disables it.     |
+| `TV_PIN_MAX_FAILURES` | `5`          | API only: bad attempts from one address before a lockout.     |
+| `TV_PIN_LOCKOUT_SECONDS` | `300`     | API only: how long that lockout lasts.                        |
 | `TV_PIN_IFACE`  | unset              | API only: set to `1` to pin sockets to `TV_IFACE` on macOS.   |
 
-On macOS the script pins its IPv4 traffic to `TV_IFACE` with `IP_BOUND_IF`, so an
-always-on VPN does not swallow the link-local route to the TV.
+Set `TV_IFACE` on macOS if an always-on VPN swallows the route to the TV: the
+script then pins its IPv4 traffic to that port with `IP_BOUND_IF`, the same
+thing `curl --interface en9` does. Left unset, the routing table decides.
 
 `hdmi N` first tries a direct switch over the TV's quick-settings channel
 (`com.samsung.tv.mobilebff`, the one Samsung's phone app uses). If the firmware
@@ -130,22 +172,53 @@ Interactive docs live at `/docs`.
 | POST   | `/key/{KEY_NAME}`    | Send any remote key, e.g. `KEY_VOLUP`.            |
 
 ```sh
-curl http://pi.local:8000/inputs
-curl -X POST http://pi.local:8000/inputs/hdmi/2
-curl -X POST http://pi.local:8000/key/KEY_VOLUP
+curl -H "X-PIN: $TV_PIN" http://pi.local:8000/inputs
+curl -H "X-PIN: $TV_PIN" -X POST http://pi.local:8000/inputs/hdmi/2
+curl -H "X-PIN: $TV_PIN" -X POST http://pi.local:8000/key/KEY_VOLUP
 ```
 
 Responses are JSON. Failures come back as `503` when the TV is unreachable,
-`504` when it never reports itself on after the wake packets, `400` for a key
-name that is not `KEY_SOMETHING`, `401` for a bad `X-API-Key`, and `422` for an
-HDMI number outside 1-4.
+`502` when the TV refuses or rejects the connection, `504` when it never
+reports itself on after the wake packets or never answers its own Allow
+prompt, `400` for a key name that is not `KEY_SOMETHING`, `401` for bad
+credentials, `429` while an address is locked out, and `422` for an HDMI
+number outside 1-4.
 
 The TV accepts one control connection at a time, so the app serialises requests
 behind a lock. `POST /power/on` blocks for up to ~25 seconds while the TV boots.
 
-Set `TV_API_KEY` to require a shared secret; clients then send it as the
-`X-API-Key` header. Without it the API is open to anything that can reach the
-port, so keep it on a trusted LAN.
+### Authentication
+
+Every endpoint except `/health` is authenticated. Two credentials, checked
+independently; whichever ones are configured must *all* match.
+
+**PIN, on by default.** On first start the server generates a six-digit PIN,
+saves it to `~/.config/samsungtv/api_pin`, and prints it once:
+
+```
+Generated API PIN 208109, saved to /home/pi/.config/samsungtv/api_pin. Send it as the X-PIN header.
+```
+
+It is reused across restarts, so clients keep working. Set `TV_PIN` to choose
+your own, or `TV_PIN=off` to drop the check. Because six digits are guessable,
+an address that fails `TV_PIN_MAX_FAILURES` times in a row is locked out for
+`TV_PIN_LOCKOUT_SECONDS` and gets `429` with a `Retry-After` header until it
+expires — correct credentials included.
+
+**API key, optional.** Set `TV_API_KEY` and clients must also send `X-API-Key`.
+Use it for machine clients, where a long random string is easier to keep in a
+systemd unit than a PIN is to type.
+
+```sh
+export TV_API_KEY=...        # same name the server uses, to avoid mixing it up
+curl -H "X-PIN: 208109" -H "X-API-Key: $TV_API_KEY" http://pi.local:8000/inputs
+```
+
+Both credentials are compared with `secrets.compare_digest`, so a wrong guess
+takes the same time as a right one. They still cross the LAN in cleartext over
+plain HTTP, so this stops other devices on your network, not someone
+positioned on the wire. The `X-PIN` header is unrelated to the TV's own Allow
+pairing, which lives in `~/.config/samsungtv/token`.
 
 `TV_PIN_IFACE=1` turns on the macOS `IP_BOUND_IF` pinning that `tv.py` always
 does. Leave it off on the Pi: pinning every socket to one port would also pin
