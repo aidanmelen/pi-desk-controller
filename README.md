@@ -134,6 +134,7 @@ uv run tv info
 | `TV_KEYBOARD`   | XP-Pen remote      | Keyboard only: input device to read, a glob under `/dev/input/by-id/`. |
 | `TV_CEC_DEVICE` | `/dev/cec0`        | Keyboard only: CEC device for the HDMI port the TV is on.     |
 | `TV_CEC_NAME`   | `Raspberry Pi`     | Keyboard only: name the TV shows for the Pi.                  |
+| `TV_UNASSIGNED_BUTTON` | `mute`      | Keyboard only: what the dial's centre button does; empty for nothing. |
 
 Set `TV_IFACE` on macOS if an always-on VPN swallows the route to the TV: the
 script then pins its IPv4 traffic to that port with `IP_BOUND_IF`, the same
@@ -154,6 +155,7 @@ Linux lists as "Hanvon Ugee Shortcut Remote".
 | ------------------------ | ----------- |
 | Dial clockwise           | Volume up   |
 | Dial anticlockwise       | Volume down |
+| Dial centre button       | Mute toggle |
 
 It talks to the TV over HDMI-CEC through the HDMI cable the Pi already uses,
 not over the network, so none of the TV setup above is needed for it: no
@@ -176,13 +178,31 @@ it prints (`ctrl+78`: the modifiers held, then the Linux key code) to
 `BINDINGS` at the top of `keyboard.py`. `ACTIONS` lists what can be sent; any
 CEC button name `cec-ctl` accepts as a `ui-cmd` works.
 
+The dial's centre button has no key assigned in the remote, so Linux sees no
+key press from it at all. The remote only sends an empty keyboard report on its
+raw HID channel, and `keyboard.py` reads that channel to catch it: an empty
+report that does not end a key press is the centre button.
+`UNASSIGNED_BUTTON` (or `TV_UNASSIGNED_BUTTON`) sets what it does; empty turns
+it off.
+
 The user running it needs the `input` group to read the keyboard and the
-`video` group for `/dev/cec0`. The default Raspberry Pi OS user has both.
+`video` group for `/dev/cec0`. The default Raspberry Pi OS user has both. The
+raw HID channel is root-only by default, so install the udev rule once to let
+the `input` group read it too:
+
+```sh
+sudo cp deploy/70-xppen-shortcut-remote.rules /etc/udev/rules.d/
+sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=hidraw
+```
+
+Without it everything except the centre button still works.
 
 ### Run it as a service on the Pi
 
 ```sh
 sudo rsync -a --exclude .venv ./ /opt/samsung-tv-controller/
+sudo cp deploy/70-xppen-shortcut-remote.rules /etc/udev/rules.d/
+sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=hidraw
 sudo cp deploy/samsung-tv-keyboard.service /etc/systemd/system/
 sudo systemctl enable --now samsung-tv-keyboard
 journalctl -u samsung-tv-keyboard -f

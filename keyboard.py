@@ -17,7 +17,9 @@ zoom whatever window has focus). Unplugging the receiver is fine: it waits for
 the keyboard to come back.
 
 Needs read access to /dev/input (the `input` group) and to the CEC device
-(the `video` group); the default Raspberry Pi OS user has both.
+(the `video` group); the default Raspberry Pi OS user has both. The dial's
+centre button is only visible on the remote's raw HID channel, which is
+root-only until deploy/70-xppen-shortcut-remote.rules is installed.
 """
 
 from __future__ import annotations
@@ -73,6 +75,13 @@ BINDINGS: dict[tuple[frozenset[str], int], str] = {
     (frozenset({"ctrl"}), KEY_KPMINUS): "volume-down",  # dial anticlockwise
 }
 
+# What the centre button of the ACK05 dial does. That button has no key assigned
+# in the remote, so Linux sees no key press at all; the remote only sends an empty
+# keyboard report on its raw HID channel. Set to "" to leave the button alone.
+UNASSIGNED_BUTTON = os.environ.get("TV_UNASSIGNED_BUTTON", "mute")
+# One press can arrive as a short burst of empty reports; treat a burst as one.
+UNASSIGNED_DEBOUNCE = 0.3
+
 # struct input_event on 64-bit Linux: timeval (two longs), type, code, value.
 EVENT = struct.Struct("llHHi")
 EV_KEY = 1
@@ -117,12 +126,63 @@ def find_keyboard() -> str | None:
     return matches[0] if matches else None
 
 
+def raw_channel(event_path: str) -> str | None:
+    """The /dev/hidraw node behind an input device, if it has one."""
+    event = os.path.basename(os.path.realpath(event_path))
+    try:
+        names = os.listdir(f"/sys/class/input/{event}/device/device/hidraw")
+    except OSError:
+        return None
+    return f"/dev/{names[0]}" if names else None
+
+
+def watch_unassigned_button(path: str, jobs: queue.Queue[str], learn: bool) -> None:
+    """Spot presses of a button with no key assigned, until the keyboard goes away.
+
+    Every keyboard report says which keys are down. A report with none down
+    normally just ends a key press; one that follows another empty report ends
+    nothing, so it can only be a button that sends no key.
+    """
+    keys_down = False
+    # Opening the channel can deliver a stale empty report; ignore the first moment.
+    last_press = time.monotonic() + 1.0 - UNASSIGNED_DEBOUNCE
+    try:
+        with open(path, "rb", buffering=0) as device:
+            log(f"watching {path} for the button with no key")
+            while True:
+                report = device.read(64)
+                if not report:
+                    return
+                # The first byte is the report ID; the rest are modifiers and keys.
+                empty = not any(report[1:])
+                if empty and not keys_down:
+                    now = time.monotonic()
+                    if now - last_press >= UNASSIGNED_DEBOUNCE:
+                        if learn:
+                            log(f"button with no key -> {UNASSIGNED_BUTTON}")
+                        jobs.put(UNASSIGNED_BUTTON)
+                    last_press = now
+                keys_down = not empty
+    except PermissionError:
+        log(
+            f"No permission to read {path}, so the button with no key does nothing. "
+            "Install the udev rule from deploy/70-xppen-shortcut-remote.rules."
+        )
+    except OSError:
+        pass  # keyboard unplugged; read_keys notices too
+
+
 def read_keys(path: str, jobs: queue.Queue[str], learn: bool) -> None:
     """Read one keyboard until it is unplugged."""
     held: set[str] = set()
     with open(path, "rb", buffering=0) as device:
         fcntl.ioctl(device, EVIOCGRAB, 1)  # keep these keys away from the desktop
         log(f"reading {os.path.realpath(path)} ({os.path.basename(path)})")
+        raw = raw_channel(path) if UNASSIGNED_BUTTON else None
+        if raw:
+            threading.Thread(
+                target=watch_unassigned_button, args=(raw, jobs, learn), daemon=True
+            ).start()
         while True:
             data = device.read(EVENT.size * 64)
             if not data:
