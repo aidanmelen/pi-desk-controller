@@ -10,6 +10,8 @@ WorkingDirectory=/opt/samsung-tv-controller
 # Optional: a different keyboard, or the CEC device for the Pi's other HDMI port.
 # Environment="TV_KEYBOARD=/dev/input/by-id/usb-Some_Keyboard-event-kbd"
 # Environment=TV_CEC_DEVICE=/dev/cec1
+# Needed for the Game Mode button, which reaches the TV over the network.
+# Environment=TV_IP=169.254.1.2
 ExecStart=/usr/bin/python3 /opt/samsung-tv-controller/keyboard.py
 Restart=always
 RestartSec=5

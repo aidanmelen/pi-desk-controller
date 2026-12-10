@@ -57,7 +57,7 @@ KEY_LEFTSHIFT, KEY_RIGHTSHIFT = 42, 54
 KEY_LEFTALT, KEY_RIGHTALT = 56, 100
 KEY_LEFTMETA, KEY_RIGHTMETA = 125, 126
 KEY_KPMINUS, KEY_KPPLUS = 74, 78
-KEY_O, KEY_S, KEY_N = 24, 31, 49
+KEY_O, KEY_S, KEY_N, KEY_Z = 24, 31, 49, 44
 
 MODIFIERS = {
     KEY_LEFTCTRL: "ctrl", KEY_RIGHTCTRL: "ctrl",
@@ -74,6 +74,7 @@ BINDINGS: dict[tuple[frozenset[str], int], str] = {
     (frozenset({"ctrl"}), KEY_S): "power-toggle",
     (frozenset({"ctrl"}), KEY_O): "hdmi-2",
     (frozenset({"ctrl"}), KEY_N): "hdmi-4",
+    (frozenset({"ctrl"}), KEY_Z): "game-mode",  # Game Mode on <-> off
     # A modifier on its own, tapped and let go with no other key, is bound with
     # no modifiers held: (frozenset(), KEY_LEFTSHIFT). It acts on release.
     (frozenset(), KEY_LEFTSHIFT): "hdmi-1",
@@ -96,7 +97,7 @@ EVIOCGRAB = 0x40044590  # _IOW('E', 0x90, int)
 
 # Names for the key codes this keyboard is known to send, for the log.
 KEY_NAMES = {
-    KEY_KPPLUS: "keypad+", KEY_KPMINUS: "keypad-", KEY_O: "O", KEY_S: "S", KEY_N: "N",
+    KEY_KPPLUS: "keypad+", KEY_KPMINUS: "keypad-", KEY_O: "O", KEY_S: "S", KEY_N: "N", KEY_Z: "Z",
     KEY_LEFTCTRL: "left ctrl", KEY_RIGHTCTRL: "right ctrl",
     KEY_LEFTSHIFT: "left shift", KEY_RIGHTSHIFT: "right shift",
     KEY_LEFTALT: "left alt", KEY_RIGHTALT: "right alt",
@@ -158,6 +159,23 @@ def switch_input(port: int) -> None:
     cec("--active-source", f"phys-addr={port}.0.0.0")
 
 
+# Game Mode has no CEC command, so it goes over the network with the `tv` command
+# (tv.py), which needs TV_IP set and the Pi paired with the TV.
+TV_COMMAND = os.environ.get(
+    "TV_COMMAND", os.path.join(os.path.dirname(os.path.abspath(__file__)), ".venv", "bin", "tv")
+)
+
+
+def game_mode_toggle() -> None:
+    """Switch Game Mode between On and Off, through the TV's settings menu."""
+    command = TV_COMMAND if os.path.exists(TV_COMMAND) else shutil.which("tv")
+    if not command:
+        log(f"can't toggle Game Mode: {TV_COMMAND} not found. Run `uv sync` here.")
+        return
+    result = subprocess.run([command, "game-mode", "toggle"], capture_output=True, text=True)
+    log(f"  {(result.stdout or result.stderr).strip()[:200]}")
+
+
 # What each action does. Bind keys to these names in BINDINGS.
 ACTIONS = {
     "volume-up": lambda: press("volume-up"),
@@ -165,6 +183,7 @@ ACTIONS = {
     "mute": lambda: press("mute"),  # toggles: press again to unmute
     "power-toggle": power_toggle,
     **{f"hdmi-{n}": (lambda n=n: switch_input(n)) for n in (1, 2, 3, 4)},
+    "game-mode": game_mode_toggle,  # on <-> off, over the network
 }
 
 

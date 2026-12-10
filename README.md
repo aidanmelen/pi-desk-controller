@@ -96,7 +96,17 @@ uv run tv toggle        # switch between HDMI 1 and HDMI 2
 uv run tv next-hdmi     # step to the next source
 uv run tv source        # open the TV's input menu
 uv run tv key KEY_NAME  # send any remote key, e.g. KEY_VOLUP
+uv run tv game-mode on  # Game Mode on, off, or toggle between them
 ```
+
+`game-mode` steps through the TV's settings menu (Menu > Advanced Features >
+Game Mode Settings > Game Mode), since there is no remote key or API call for it:
+Samsung's Game key only ever sets Auto, which reacts to consoles but not PCs. It
+takes about six seconds and the menu flashes up on screen. The TV can't be
+asked what Game Mode is set to, so `toggle` remembers the last setting in
+`~/.config/samsungtv/game-mode`; if it gets out of step, run `on` or `off`
+once. Change `GAME_MODE_MENU_KEYS` in `tv.py` if a firmware update moves the
+menu.
 
 `uv sync` also puts the `tv` command in `.venv/bin`, so `.venv/bin/tv info`
 works without the `uv run` prefix.
@@ -131,10 +141,13 @@ uv run tv info
 | `TV_IFACE`      | unset              | macOS only: pin traffic to this port, e.g. `en9`, past a VPN. |
 | `TV_STEP_DELAY` | `1.5`              | Seconds between key presses when stepping through sources.    |
 | `TV_DEBUG`      | unset              | Set to any value to print the quick-settings channel traffic. |
+| `TV_MENU_DELAY` | `0.15`             | Seconds between arrow presses in the settings menu (`game-mode`). |
+| `TV_MENU_OPEN_DELAY` | `0.8`         | Seconds to wait after a key that opens a menu, before the next press. |
 | `TV_KEYBOARD`   | XP-Pen remote      | Keyboard only: input device to read, a glob under `/dev/input/by-id/`. |
 | `TV_CEC_DEVICE` | `/dev/cec0`        | Keyboard only: CEC device for the HDMI port the TV is on.     |
 | `TV_CEC_NAME`   | `Raspberry Pi`     | Keyboard only: name the TV shows for the Pi.                  |
 | `TV_UNASSIGNED_BUTTON` | `mute`      | Keyboard only: what the dial's centre button does; empty for nothing. |
+| `TV_COMMAND`    | `.venv/bin/tv`     | Keyboard only: the `tv` command used for Game Mode.           |
 
 Set `TV_IFACE` on macOS if an always-on VPN swallows the route to the TV: the
 script then pins its IPv4 traffic to that port with `IP_BOUND_IF`, the same
@@ -161,6 +174,7 @@ Linux lists as "Hanvon Ugee Shortcut Remote".
 | Button              | Ctrl + O           | Switch to HDMI 2              |
 | Button              | Ctrl, alone        | Switch to HDMI 3              |
 | Button              | Ctrl + N           | Switch to HDMI 4              |
+| Button              | Ctrl + Z           | Game Mode: on if off, off if on |
 
 The "Sends" column is what the remote sends out of the box, which is how
 `keyboard.py` tells the buttons apart; reassigning them in XP-Pen's own
@@ -173,7 +187,15 @@ not the device on that port speaks CEC.
 
 It talks to the TV over HDMI-CEC through the HDMI cable the Pi already uses,
 not over the network, so none of the TV setup above is needed for it: no
-`TV_IP`, no IP Remote, no Allow prompt. Samsung calls CEC Anynet+, and it is on
+`TV_IP`, no IP Remote, no Allow prompt. The one exception is Game Mode, which
+CEC can't reach: that button runs `tv game-mode toggle` over the network, so it
+needs `TV_IP` set, the Pi paired with the TV, and `uv sync` run next to
+`keyboard.py`.
+
+While `keyboard.py` is not running, the remote is just a keyboard, and its
+buttons reach whatever window has focus. In a terminal the Game Mode button's
+Ctrl + Z suspends the program running there (`fg` brings it back), and the
+power button's Ctrl + S freezes the terminal's output (Ctrl + Q undoes it). Samsung calls CEC Anynet+, and it is on
 by default. It uses only the Python standard library plus `cec-ctl`, which
 ships with Raspberry Pi OS (`sudo apt install v4l-utils` elsewhere).
 
@@ -194,7 +216,8 @@ press it, and add the modifiers and key code it prints
 (`pressed ctrl+keypad+ (code 78)`) to `BINDINGS` at the top of `keyboard.py`.
 A button that sends a modifier on its own (`tapped left shift alone (code
 42)`) is bound with no modifiers held, and acts when it is let go. `ACTIONS`
-lists what a binding can do: volume, mute, power and `hdmi-1` to `hdmi-4`;
+lists what a binding can do: volume, mute, power, `hdmi-1` to `hdmi-4` and
+`game-mode`;
 `press()` sends any other TV remote button `cec-ctl` knows as a `ui-cmd`.
 
 The dial's centre button has no key assigned in the remote, so Linux sees no
@@ -220,6 +243,7 @@ Without it everything except the centre button still works.
 
 ```sh
 sudo rsync -a --exclude .venv ./ /opt/samsung-tv-controller/
+(cd /opt/samsung-tv-controller && sudo uv sync)  # the `tv` command, for Game Mode
 sudo cp deploy/70-xppen-shortcut-remote.rules /etc/udev/rules.d/
 sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=hidraw
 sudo cp deploy/samsung-tv-keyboard.service /etc/systemd/system/
@@ -227,4 +251,6 @@ sudo systemctl enable --now samsung-tv-keyboard
 journalctl -u samsung-tv-keyboard -f
 ```
 
-Change `User=` in the unit if the Pi's user is not `pi`.
+Change `User=` in the unit if the Pi's user is not `pi`, and set `TV_IP` in it
+for the Game Mode button. The pairing token is read from that user's
+`~/.config/samsungtv/token`.
