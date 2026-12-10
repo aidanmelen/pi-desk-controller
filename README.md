@@ -188,7 +188,9 @@ The "Sends" column is what the remote sends out of the box, which is how
 software changes it.
 
 Power asks the TV whether it is on before sending standby or wake, which is
-more reliable than CEC's own power-toggle button. Input switching announces the
+more reliable than CEC's own power-toggle button. The TV doesn't always answer
+that over CEC, so when it stays silent the question goes over the network
+instead, if `TV_IP` is set. Input switching announces the
 chosen port's address as the active source, and the TV follows that whether or
 not the device on that port speaks CEC.
 
