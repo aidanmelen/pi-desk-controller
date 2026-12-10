@@ -152,6 +152,7 @@ uv run tv info
 | `TV_UNASSIGNED_BUTTON` | `mute`      | Keyboard only: what the dial's centre button does; empty for nothing. |
 | `TV_COMMAND`    | `.venv/bin/tv`     | Keyboard only: the `tv` command used for Game Mode.           |
 | `TV_LIGHT_LUMENS` | `120`            | Keyboard only: brightness the light button turns a Litra on at (20-250). |
+| `TV_PAUSE_SECONDS` | `5`             | Keyboard only: how long the pause button ignores TV commands. |
 
 Set `TV_IFACE` on macOS if an always-on VPN swallows the route to the TV: the
 script then pins its IPv4 traffic to that port with `IP_BOUND_IF`, the same
@@ -179,7 +180,7 @@ Linux lists as "Hanvon Ugee Shortcut Remote".
 | Button              | Ctrl, alone        | Switch to HDMI 3              |
 | Button              | Ctrl + N           | Switch to HDMI 4              |
 | Button              | Ctrl + Z           | Game Mode: on if off, off if on |
-| Button              | Ctrl + Shift + Z   | Back                          |
+| Button              | Ctrl + Shift + Z   | Pause: stop all TV commands for 5 s |
 | Button              | Space              | Litra light: on at 120 lm, or off |
 
 The "Sends" column is what the remote sends out of the box, which is how
@@ -194,10 +195,15 @@ not the device on that port speaks CEC.
 It talks to the TV over HDMI-CEC through the HDMI cable the Pi already uses,
 not over the network, so none of the TV setup above is needed for it: no
 `TV_IP`, no IP Remote, no Allow prompt. The exceptions are Game Mode, which
-CEC can't reach, and Back, which the TV ignores over CEC in its own menus:
-those buttons run `tv game-mode toggle` and `tv key KEY_RETURN` over the
-network, so they need `TV_IP` set, the Pi paired with the TV, and `uv sync` run
+CEC can't reach, and the `back` action (not on a button by default), which the
+TV ignores over CEC in its own menus: they run `tv game-mode toggle` and
+`tv key KEY_RETURN` over the network, so they need `TV_IP` set, the Pi paired with the TV, and `uv sync` run
 next to `keyboard.py`. Back takes about a second that way.
+
+The pause button is for when presses pile up or a Game Mode menu walk goes
+wrong: it drops every TV command still waiting, stops the one running (the
+menu walk halts where it is), and ignores TV buttons for the next 5 seconds.
+The light button keeps working.
 
 While `keyboard.py` is not running, the remote is just a keyboard, and its
 buttons reach whatever window has focus. In a terminal the Game Mode button's
@@ -226,7 +232,7 @@ press it, and add the modifiers and key code it prints
 A button that sends a modifier on its own (`tapped left shift alone (code
 42)`) is bound with no modifiers held, and acts when it is let go. `ACTIONS`
 lists what a binding can do: volume, mute, back, power, `hdmi-1` to `hdmi-4`,
-`game-mode` and `light-toggle`;
+`game-mode` and `light-toggle`, plus `pause`;
 `press()` sends any other TV remote button `cec-ctl` knows as a `ui-cmd`.
 
 The dial's centre button has no key assigned in the remote, so Linux sees no

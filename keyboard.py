@@ -75,8 +75,8 @@ BINDINGS: dict[tuple[frozenset[str], int], str] = {
     (frozenset({"ctrl"}), KEY_O): "hdmi-2",
     (frozenset({"ctrl"}), KEY_N): "hdmi-4",
     (frozenset({"ctrl"}), KEY_Z): "game-mode",
-    (frozenset({"ctrl", "shift"}), KEY_Z): "back",
-    (frozenset(), KEY_SPACE): "light-toggle",  # Game Mode on <-> off
+    (frozenset({"ctrl", "shift"}), KEY_Z): "pause",  # stop all TV commands for a moment
+    (frozenset(), KEY_SPACE): "light-toggle",
     # A modifier on its own, tapped and let go with no other key, is bound with
     # no modifiers held: (frozenset(), KEY_LEFTSHIFT). It acts on release.
     (frozenset(), KEY_LEFTSHIFT): "hdmi-1",
@@ -168,14 +168,26 @@ TV_COMMAND = os.environ.get(
 )
 
 
+running_tv: subprocess.Popen[str] | None = None  # the `tv` command running now, for pause() to stop
+
+
 def tv_command(*args: str) -> None:
     """Run the `tv` command, which reaches the TV over the network."""
+    global running_tv
     command = TV_COMMAND if os.path.exists(TV_COMMAND) else shutil.which("tv")
     if not command:
         log(f"can't run tv {' '.join(args)}: {TV_COMMAND} not found. Run `uv sync` here.")
         return
-    result = subprocess.run([command, *args], capture_output=True, text=True)
-    output = (result.stdout or result.stderr).strip()
+    running_tv = subprocess.Popen(
+        [command, *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+    )
+    stdout, stderr = running_tv.communicate()
+    stopped = running_tv.returncode < 0
+    running_tv = None
+    if stopped:
+        log(f"  tv {' '.join(args)} stopped part way")
+        return
+    output = (stdout or stderr).strip()
     if output:
         log(f"  {output[:200]}")
 
@@ -228,6 +240,38 @@ def light_toggle() -> None:
     log(f"  light {'on' if light_on else 'off'}")
 
 
+# The pause button stops every TV command: it drops the ones waiting, stops the
+# one running (a Game Mode menu walk halts where it is) and ignores new ones for
+# PAUSE_SECONDS. The light keeps working, since it isn't the TV.
+PAUSE_SECONDS = float(os.environ.get("TV_PAUSE_SECONDS", "5"))
+NOT_PAUSED = {"light-toggle"}
+paused_until = 0.0
+
+
+def pause(jobs: queue.Queue[tuple[str, float]]) -> None:
+    global paused_until
+    paused_until = time.monotonic() + PAUSE_SECONDS
+    dropped = 0
+    while True:
+        try:
+            jobs.get_nowait()
+        except queue.Empty:
+            break
+        dropped += 1
+    process = running_tv
+    if process and process.poll() is None:
+        process.kill()
+    log(f"  paused TV commands for {PAUSE_SECONDS:g} s; dropped {dropped} waiting")
+
+
+def submit(jobs: queue.Queue[tuple[str, float]], action: str) -> None:
+    """Queue an action for the sender. Pause acts at once, so it can stop what is queued."""
+    if action == "pause":
+        pause(jobs)
+    else:
+        jobs.put((action, time.monotonic()))
+
+
 # What each action does. Bind keys to these names in BINDINGS.
 ACTIONS = {
     "volume-up": lambda: press("volume-up"),
@@ -238,7 +282,8 @@ ACTIONS = {
     "power-toggle": power_toggle,
     **{f"hdmi-{n}": (lambda n=n: switch_input(n)) for n in (1, 2, 3, 4)},
     "game-mode": game_mode_toggle,
-    "light-toggle": light_toggle,  # Litra on at LIGHT_LUMENS, or off  # on <-> off, over the network
+    "light-toggle": light_toggle,  # Litra on at LIGHT_LUMENS, or off
+    # "pause" is not here: submit() handles it as soon as it is pressed.
 }
 
 
@@ -248,6 +293,9 @@ def sender(jobs: queue.Queue[tuple[str, float]]) -> None:
     while True:
         action, queued_at = jobs.get()
         started = time.monotonic()
+        if started < paused_until and action not in NOT_PAUSED:
+            log(f"  skipped {action}: paused for {paused_until - started:.1f} s more")
+            continue
         ACTIONS[action]()
         done = time.monotonic()
         log(
@@ -307,7 +355,7 @@ def watch_unassigned_button(path: str, jobs: queue.Queue[tuple[str, float]], lea
                     now = time.monotonic()
                     if now - last_press >= UNASSIGNED_DEBOUNCE:
                         log(f"pressed centre button -> {UNASSIGNED_BUTTON}")
-                        jobs.put((UNASSIGNED_BUTTON, now))
+                        submit(jobs, UNASSIGNED_BUTTON)
                     elif learn:
                         log("centre button again within the debounce time, ignored")
                     last_press = now
@@ -351,7 +399,7 @@ def read_keys(path: str, jobs: queue.Queue[tuple[str, float]], learn: bool) -> N
                             action = BINDINGS.get((frozenset(), code))
                             log(f"tapped {KEY_NAMES.get(code, f'key{code}')} alone (code {code}) -> {action or 'not bound'}")
                             if action:
-                                jobs.put((action, time.monotonic()))
+                                submit(jobs, action)
                         tapped = None
                     continue
                 tapped = None
@@ -362,7 +410,7 @@ def read_keys(path: str, jobs: queue.Queue[tuple[str, float]], learn: bool) -> N
                 action = BINDINGS.get((frozenset(held), code))
                 log(f"pressed {describe(held, code)} (code {code}) -> {action or 'not bound'}")
                 if action:
-                    jobs.put((action, time.monotonic()))
+                    submit(jobs, action)
 
 
 def main() -> None:
