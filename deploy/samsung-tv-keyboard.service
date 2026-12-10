@@ -1,0 +1,18 @@
+[Unit]
+Description=Samsung TV shortcut keyboard (HDMI-CEC)
+After=systemd-udev-settle.service
+
+[Service]
+User=pi
+# input: read the keyboard. video: talk to the TV over /dev/cec0.
+SupplementaryGroups=input video
+WorkingDirectory=/opt/samsung-tv-controller
+# Optional: a different keyboard, or the CEC device for the Pi's other HDMI port.
+# Environment="TV_KEYBOARD=/dev/input/by-id/usb-Some_Keyboard-event-kbd"
+# Environment=TV_CEC_DEVICE=/dev/cec1
+ExecStart=/usr/bin/python3 /opt/samsung-tv-controller/keyboard.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

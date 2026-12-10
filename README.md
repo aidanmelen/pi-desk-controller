@@ -1,7 +1,9 @@
 # samsung-tv-controller
 
 Control a Samsung TV over the local network (or a direct Ethernet link) with
-[`samsungtvws`](https://github.com/xchwarze/samsung-tv-ws-api).
+[`samsungtvws`](https://github.com/xchwarze/samsung-tv-ws-api), or from a USB
+shortcut keyboard on a Raspberry Pi over HDMI-CEC (see
+[Shortcut keyboard](#shortcut-keyboard)).
 
 The TV never needs internet access. That is the point of this project: the TV
 stays off the internet, talks only to the host it is cabled to, and is driven
@@ -129,11 +131,9 @@ uv run tv info
 | `TV_IFACE`      | unset              | macOS only: pin traffic to this port, e.g. `en9`, past a VPN. |
 | `TV_STEP_DELAY` | `1.5`              | Seconds between key presses when stepping through sources.    |
 | `TV_DEBUG`      | unset              | Set to any value to print the quick-settings channel traffic. |
-| `TV_API_KEY`    | unset              | API only: shared secret clients send as `X-API-Key`.          |
-| `TV_PIN`        | generated          | API only: PIN clients send as `X-PIN`. `off` disables it.     |
-| `TV_PIN_MAX_FAILURES` | `5`          | API only: bad attempts from one address before a lockout.     |
-| `TV_PIN_LOCKOUT_SECONDS` | `300`     | API only: how long that lockout lasts.                        |
-| `TV_PIN_IFACE`  | unset              | API only: set to `1` to pin sockets to `TV_IFACE` on macOS.   |
+| `TV_KEYBOARD`   | XP-Pen remote      | Keyboard only: input device to read, a glob under `/dev/input/by-id/`. |
+| `TV_CEC_DEVICE` | `/dev/cec0`        | Keyboard only: CEC device for the HDMI port the TV is on.     |
+| `TV_CEC_NAME`   | `Raspberry Pi`     | Keyboard only: name the TV shows for the Pi.                  |
 
 Set `TV_IFACE` on macOS if an always-on VPN swallows the route to the TV: the
 script then pins its IPv4 traffic to that port with `IP_BOUND_IF`, the same
@@ -144,109 +144,48 @@ thing `curl --interface en9` does. Left unset, the routing table decides.
 refuses it, it falls back to `KEY_TV` plus `HDMI_STEPS[N]` presses of `KEY_HDMI`
 — adjust `HDMI_STEPS` if your source order differs.
 
-## HTTP API
+## Shortcut keyboard
 
-`api.py` is a FastAPI app wrapping the same functions, meant to run on a
-Raspberry Pi that reaches the TV over LAN. The machines plugged into the TV's
-HDMI ports then control it over HTTP instead of needing their own pairing.
+`keyboard.py` turns a USB shortcut keyboard plugged into the Raspberry Pi into
+a TV remote. It is set up for the XP-Pen ACK05 wireless shortcut remote, which
+Linux lists as "Hanvon Ugee Shortcut Remote".
 
-```sh
-uv run uvicorn api:app --host 0.0.0.0 --port 8000
-```
+| Control                  | Does        |
+| ------------------------ | ----------- |
+| Dial clockwise           | Volume up   |
+| Dial anticlockwise       | Volume down |
 
-Interactive docs live at `/docs`.
-
-| Method | Path                 | Does                                             |
-| ------ | -------------------- | ------------------------------------------------ |
-| GET    | `/health`            | Liveness check; does not touch the TV.            |
-| GET    | `/info`              | Model, power state, MAC addresses.                |
-| GET    | `/power`             | Current power state.                              |
-| POST   | `/power/on`          | Wake-on-LAN, then wait for the TV to report `on`. |
-| POST   | `/power/off`         | Turn the TV off.                                  |
-| GET    | `/inputs`            | List inputs, flagging the current one.            |
-| GET    | `/inputs/current`    | The input the TV is showing.                      |
-| POST   | `/inputs/hdmi/{1-4}` | Switch to that HDMI input.                        |
-| POST   | `/inputs/toggle`     | Switch between HDMI 1 and HDMI 2.                 |
-| POST   | `/inputs/next`       | Step to the next source.                          |
-| POST   | `/source`            | Open the TV's input menu.                         |
-| POST   | `/key/{KEY_NAME}`    | Send any remote key, e.g. `KEY_VOLUP`.            |
+It talks to the TV over HDMI-CEC through the HDMI cable the Pi already uses,
+not over the network, so none of the TV setup above is needed for it: no
+`TV_IP`, no IP Remote, no Allow prompt. Samsung calls CEC Anynet+, and it is on
+by default. It uses only the Python standard library plus `cec-ctl`, which
+ships with Raspberry Pi OS (`sudo apt install v4l-utils` elsewhere).
 
 ```sh
-curl -H "X-PIN: $TV_PIN" http://pi.local:8000/inputs
-curl -H "X-PIN: $TV_PIN" -X POST http://pi.local:8000/inputs/hdmi/2
-curl -H "X-PIN: $TV_PIN" -X POST http://pi.local:8000/key/KEY_VOLUP
+python3 keyboard.py           # run it
+python3 keyboard.py --learn   # also print every key the keyboard sends
 ```
 
-Responses are JSON. Failures come back as `503` when the TV is unreachable,
-`502` when the TV refuses or rejects the connection, `504` when it never
-reports itself on after the wake packets or never answers its own Allow
-prompt, `400` for a key name that is not `KEY_SOMETHING`, `401` for bad
-credentials, `429` while an address is locked out, and `422` for an HDMI
-number outside 1-4.
+While it runs it grabs the keyboard, so the keys reach only `keyboard.py` and
+not the desktop; the dial sends Ctrl + keypad +/-, which would otherwise zoom
+the window in focus. Unplugging the receiver is fine: it waits for the keyboard
+to come back.
 
-The TV accepts one control connection at a time, so the app serialises requests
-behind a lock. `POST /power/on` blocks for up to ~25 seconds while the TV boots.
+To bind another button, run with `--learn`, press it, and add the combination
+it prints (`ctrl+78`: the modifiers held, then the Linux key code) to
+`BINDINGS` at the top of `keyboard.py`. `ACTIONS` lists what can be sent; any
+CEC button name `cec-ctl` accepts as a `ui-cmd` works.
 
-### Authentication
-
-Every endpoint except `/health` is authenticated. Two credentials, checked
-independently; whichever ones are configured must *all* match.
-
-**PIN, on by default.** On first start the server generates a six-digit PIN,
-saves it to `~/.config/samsungtv/api_pin`, and prints it once:
-
-```
-Generated API PIN 123456, saved to /home/pi/.config/samsungtv/api_pin. Send it as the X-PIN header.
-```
-
-It is reused across restarts, so clients keep working. Set `TV_PIN` to choose
-your own, or `TV_PIN=off` to drop the check. Because six digits are guessable,
-an address that fails `TV_PIN_MAX_FAILURES` times in a row is locked out for
-`TV_PIN_LOCKOUT_SECONDS` and gets `429` with a `Retry-After` header until it
-expires — correct credentials included.
-
-**API key, optional.** Set `TV_API_KEY` and clients must also send `X-API-Key`.
-Use it for machine clients, where a long random string is easier to keep in a
-systemd unit than a PIN is to type.
-
-```sh
-export TV_API_KEY=...        # same name the server uses, to avoid mixing it up
-curl -H "X-PIN: $TV_PIN" -H "X-API-Key: $TV_API_KEY" http://pi.local:8000/inputs
-```
-
-Both credentials are compared with `secrets.compare_digest`, so a wrong guess
-takes the same time as a right one. They still cross the LAN in cleartext over
-plain HTTP, so this stops other devices on your network, not someone
-positioned on the wire. The `X-PIN` header is unrelated to the TV's own Allow
-pairing, which lives in `~/.config/samsungtv/token`.
-
-`TV_PIN_IFACE=1` turns on the macOS `IP_BOUND_IF` pinning that `tv.py` always
-does. Leave it off on the Pi: pinning every socket to one port would also pin
-the server's own listening socket.
-
-### Claiming the TV on startup
-
-`examples/switch-input-on-start/` is a worked example of a client: a one-shot
-that runs when a machine starts and, if the TV is on and showing something
-else, switches it to that machine's HDMI input. It never turns the TV on or
-off. Ships as a launchd agent for macOS and a systemd unit for Linux, both
-reading the same env file, and talks to this API over HTTP so the machine
-never pairs with the TV itself. See the README in that directory.
+The user running it needs the `input` group to read the keyboard and the
+`video` group for `/dev/cec0`. The default Raspberry Pi OS user has both.
 
 ### Run it as a service on the Pi
 
 ```sh
 sudo rsync -a --exclude .venv ./ /opt/samsung-tv-controller/
-cd /opt/samsung-tv-controller && sudo uv sync --frozen
-sudo cp deploy/samsung-tv-api.service /etc/systemd/system/
-sudo systemctl enable --now samsung-tv-api
+sudo cp deploy/samsung-tv-keyboard.service /etc/systemd/system/
+sudo systemctl enable --now samsung-tv-keyboard
+journalctl -u samsung-tv-keyboard -f
 ```
 
-`--frozen` installs exactly what `uv.lock` records, so the Pi runs the versions
-you tested here. The unit starts `.venv/bin/uvicorn` directly and does not need
-`uv` on its PATH.
-
-Edit the unit's `Environment=` lines for your TV's IP and MAC first. The very
-first request that controls the TV shows an Allow prompt on the TV itself —
-accept it with the remote within 60 seconds, and the token is saved under the
-service user's `~/.config/samsungtv/token` for every later request.
+Change `User=` in the unit if the Pi's user is not `pi`.
