@@ -165,7 +165,7 @@ ships with Raspberry Pi OS (`sudo apt install v4l-utils` elsewhere).
 
 ```sh
 python3 keyboard.py           # run it
-python3 keyboard.py --learn   # also print every key the keyboard sends
+python3 keyboard.py --learn   # also print key releases and raw HID reports
 ```
 
 While it runs it grabs the keyboard, so the keys reach only `keyboard.py` and
@@ -173,9 +173,11 @@ not the desktop; the dial sends Ctrl + keypad +/-, which would otherwise zoom
 the window in focus. Unplugging the receiver is fine: it waits for the keyboard
 to come back.
 
-To bind another button, run with `--learn`, press it, and add the combination
-it prints (`ctrl+78`: the modifiers held, then the Linux key code) to
-`BINDINGS` at the top of `keyboard.py`. `ACTIONS` lists what can be sent; any
+Every key press is printed as it arrives, to the millisecond, with the
+command it triggers, and each command sent to the TV is printed with how long
+it waited behind earlier ones and how long CEC took. To bind another button,
+press it, and add the modifiers and key code it prints
+(`pressed ctrl+keypad+ (code 78)`) to `BINDINGS` at the top of `keyboard.py`. `ACTIONS` lists what can be sent; any
 CEC button name `cec-ctl` accepts as a `ui-cmd` works.
 
 The dial's centre button has no key assigned in the remote, so Linux sees no

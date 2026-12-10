@@ -9,7 +9,10 @@ The TV is controlled over HDMI-CEC, through the HDMI cable the Pi already uses,
 so this needs no network settings, no IP Remote and no Allow prompt on the TV.
 
     python keyboard.py           run, sending each bound key to the TV
-    python keyboard.py --learn   print every key the keyboard sends, bound or not
+    python keyboard.py --learn   also print key releases and raw HID reports
+
+Every key press is printed with the time to the millisecond, and so is every
+command sent to the TV, with how long it waited and how long CEC took.
 
 The keyboard is grabbed while this runs, so its keys reach only this program
 and not the desktop (the dial sends Ctrl + keypad +/-, which would otherwise
@@ -89,8 +92,17 @@ PRESS, REPEAT = 1, 2
 EVIOCGRAB = 0x40044590  # _IOW('E', 0x90, int)
 
 
+# Names for the key codes this keyboard is known to send, for the log.
+KEY_NAMES = {KEY_KPPLUS: "keypad+", KEY_KPMINUS: "keypad-"}
+
+
 def log(message: str) -> None:
-    print(f"{time.strftime('%H:%M:%S')} {message}", flush=True)
+    now = time.time()
+    print(f"{time.strftime('%H:%M:%S', time.localtime(now))}.{int(now % 1 * 1000):03d} {message}", flush=True)
+
+
+def describe(held: set[str], code: int) -> str:
+    return "+".join(sorted(held) + [KEY_NAMES.get(code, f"key{code}")])
 
 
 def cec(*args: str) -> bool:
@@ -112,13 +124,18 @@ def press(button: str) -> None:
     cec("--to", "0", "--user-control-pressed", f"ui-cmd={button}", "--user-control-released")
 
 
-def sender(jobs: queue.Queue[str]) -> None:
+def sender(jobs: queue.Queue[tuple[str, float]]) -> None:
     """Send CEC presses one at a time, in order, without holding up the reader.
     A fast spin of the dial queues several and they go out back to back."""
     while True:
-        action = jobs.get()
-        log(action)
+        action, queued_at = jobs.get()
+        started = time.monotonic()
         press(ACTIONS[action])
+        done = time.monotonic()
+        log(
+            f"  sent {action} to the TV: waited {(started - queued_at) * 1000:.0f} ms behind "
+            f"earlier presses, CEC took {(done - started) * 1000:.0f} ms"
+        )
 
 
 def find_keyboard() -> str | None:
@@ -136,7 +153,7 @@ def raw_channel(event_path: str) -> str | None:
     return f"/dev/{names[0]}" if names else None
 
 
-def watch_unassigned_button(path: str, jobs: queue.Queue[str], learn: bool) -> None:
+def watch_unassigned_button(path: str, jobs: queue.Queue[tuple[str, float]], learn: bool) -> None:
     """Spot presses of a button with no key assigned, until the keyboard goes away.
 
     Every keyboard report says which keys are down. A report with none down
@@ -155,12 +172,15 @@ def watch_unassigned_button(path: str, jobs: queue.Queue[str], learn: bool) -> N
                     return
                 # The first byte is the report ID; the rest are modifiers and keys.
                 empty = not any(report[1:])
+                if learn:
+                    log(f"raw report {report.hex(' ')}")
                 if empty and not keys_down:
                     now = time.monotonic()
                     if now - last_press >= UNASSIGNED_DEBOUNCE:
-                        if learn:
-                            log(f"button with no key -> {UNASSIGNED_BUTTON}")
-                        jobs.put(UNASSIGNED_BUTTON)
+                        log(f"pressed centre button -> {UNASSIGNED_BUTTON}")
+                        jobs.put((UNASSIGNED_BUTTON, now))
+                    elif learn:
+                        log("centre button again within the debounce time, ignored")
                     last_press = now
                 keys_down = not empty
     except PermissionError:
@@ -172,7 +192,7 @@ def watch_unassigned_button(path: str, jobs: queue.Queue[str], learn: bool) -> N
         pass  # keyboard unplugged; read_keys notices too
 
 
-def read_keys(path: str, jobs: queue.Queue[str], learn: bool) -> None:
+def read_keys(path: str, jobs: queue.Queue[tuple[str, float]], learn: bool) -> None:
     """Read one keyboard until it is unplugged."""
     held: set[str] = set()
     with open(path, "rb", buffering=0) as device:
@@ -194,19 +214,19 @@ def read_keys(path: str, jobs: queue.Queue[str], learn: bool) -> None:
                 if code in MODIFIERS:
                     (held.add if value else held.discard)(MODIFIERS[code])
                     continue
-                if value != PRESS:  # ignore releases, and auto-repeat while held
+                if value != PRESS:  # releases, and auto-repeat while held
+                    if learn:
+                        log(f"{'released' if value == 0 else 'repeat'} {describe(held, code)}")
                     continue
                 action = BINDINGS.get((frozenset(held), code))
-                if learn or action is None:
-                    combo = "+".join(sorted(held) + [str(code)])
-                    log(f"key {combo} -> {action or 'not bound'}")
+                log(f"pressed {describe(held, code)} (code {code}) -> {action or 'not bound'}")
                 if action:
-                    jobs.put(action)
+                    jobs.put((action, time.monotonic()))
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Control the TV from a USB shortcut keyboard over HDMI-CEC.")
-    parser.add_argument("--learn", action="store_true", help="print every key the keyboard sends")
+    parser.add_argument("--learn", action="store_true", help="also print key releases and the raw reports behind the centre button")
     args = parser.parse_args()
 
     if not shutil.which("cec-ctl"):
@@ -215,7 +235,7 @@ def main() -> None:
         sys.exit(f"{CEC_DEVICE} not found. Is vc4-kms-v3d enabled in /boot/firmware/config.txt?")
     claim_cec_address()
 
-    jobs: queue.Queue[str] = queue.Queue()
+    jobs: queue.Queue[tuple[str, float]] = queue.Queue()
     threading.Thread(target=sender, args=(jobs,), daemon=True).start()
 
     waiting = False
