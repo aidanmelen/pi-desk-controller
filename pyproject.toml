@@ -1,7 +1,7 @@
 [project]
-name = "samsung-tv-controller"
+name = "pi-desk-controller"
 version = "1.0.0"
-description = "Control a Samsung TV from the command line or a USB shortcut keyboard"
+description = "Control a desk's TV and lights from a USB shortcut remote on a Raspberry Pi"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [

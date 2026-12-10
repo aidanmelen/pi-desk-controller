@@ -1,9 +1,11 @@
-# samsung-tv-controller
+# pi-desk-controller
 
-Control a Samsung TV over the local network (or a direct Ethernet link) with
-[`samsungtvws`](https://github.com/xchwarze/samsung-tv-ws-api), or from a USB
-shortcut keyboard on a Raspberry Pi over HDMI-CEC (see
-[Shortcut keyboard](#shortcut-keyboard)).
+Control the things on a desk from one USB shortcut remote plugged into a
+Raspberry Pi: a Samsung TV over HDMI-CEC and the local network, and a Logitech
+Litra light over USB (see [Shortcut keyboard](#shortcut-keyboard)). The TV can
+also be driven from the command line with
+[`samsungtvws`](https://github.com/xchwarze/samsung-tv-ws-api), over the local
+network or a direct Ethernet link.
 
 The TV never needs internet access. That is the point of this project: the TV
 stays off the internet, talks only to the host it is cabled to, and is driven
@@ -262,13 +264,13 @@ press brings it back in step.
 ### Run it as a service on the Pi
 
 ```sh
-sudo rsync -a --exclude .venv ./ /opt/samsung-tv-controller/
-(cd /opt/samsung-tv-controller && sudo uv sync)  # the `tv` command, for Game Mode
+sudo rsync -a --exclude .venv ./ /opt/pi-desk-controller/
+(cd /opt/pi-desk-controller && sudo uv sync)  # the `tv` command, for Game Mode
 sudo cp deploy/70-xppen-shortcut-remote.rules deploy/71-logitech-litra.rules /etc/udev/rules.d/
 sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=hidraw
-sudo cp deploy/samsung-tv-keyboard.service /etc/systemd/system/
-sudo systemctl enable --now samsung-tv-keyboard
-journalctl -u samsung-tv-keyboard -f
+sudo cp deploy/pi-desk-controller.service /etc/systemd/system/
+sudo systemctl enable --now pi-desk-controller
+journalctl -u pi-desk-controller -f
 ```
 
 Change `User=` in the unit if the Pi's user is not `pi`, and set `TV_IP` in it
