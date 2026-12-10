@@ -32,6 +32,7 @@ import fcntl
 import glob
 import os
 import queue
+import re
 import shutil
 import struct
 import subprocess
@@ -56,6 +57,7 @@ KEY_LEFTSHIFT, KEY_RIGHTSHIFT = 42, 54
 KEY_LEFTALT, KEY_RIGHTALT = 56, 100
 KEY_LEFTMETA, KEY_RIGHTMETA = 125, 126
 KEY_KPMINUS, KEY_KPPLUS = 74, 78
+KEY_O, KEY_S, KEY_N = 24, 31, 49
 
 MODIFIERS = {
     KEY_LEFTCTRL: "ctrl", KEY_RIGHTCTRL: "ctrl",
@@ -64,18 +66,18 @@ MODIFIERS = {
     KEY_LEFTMETA: "meta", KEY_RIGHTMETA: "meta",
 }
 
-# CEC remote-control buttons the TV understands, by the name cec-ctl uses.
-ACTIONS = {
-    "volume-up": "volume-up",
-    "volume-down": "volume-down",
-    "mute": "mute",  # toggles: press again to unmute
-}
-
 # (modifiers held, key code) -> action. Run with --learn to see what each
 # button sends, then add a line here.
 BINDINGS: dict[tuple[frozenset[str], int], str] = {
     (frozenset({"ctrl"}), KEY_KPPLUS): "volume-up",     # dial clockwise
     (frozenset({"ctrl"}), KEY_KPMINUS): "volume-down",  # dial anticlockwise
+    (frozenset({"ctrl"}), KEY_S): "power-toggle",
+    (frozenset({"ctrl"}), KEY_O): "hdmi-2",
+    (frozenset({"ctrl"}), KEY_N): "hdmi-4",
+    # A modifier on its own, tapped and let go with no other key, is bound with
+    # no modifiers held: (frozenset(), KEY_LEFTSHIFT). It acts on release.
+    (frozenset(), KEY_LEFTSHIFT): "hdmi-1",
+    (frozenset(), KEY_LEFTCTRL): "hdmi-3",
 }
 
 # What the centre button of the ACK05 dial does. That button has no key assigned
@@ -93,7 +95,13 @@ EVIOCGRAB = 0x40044590  # _IOW('E', 0x90, int)
 
 
 # Names for the key codes this keyboard is known to send, for the log.
-KEY_NAMES = {KEY_KPPLUS: "keypad+", KEY_KPMINUS: "keypad-"}
+KEY_NAMES = {
+    KEY_KPPLUS: "keypad+", KEY_KPMINUS: "keypad-", KEY_O: "O", KEY_S: "S", KEY_N: "N",
+    KEY_LEFTCTRL: "left ctrl", KEY_RIGHTCTRL: "right ctrl",
+    KEY_LEFTSHIFT: "left shift", KEY_RIGHTSHIFT: "right shift",
+    KEY_LEFTALT: "left alt", KEY_RIGHTALT: "right alt",
+    KEY_LEFTMETA: "left meta", KEY_RIGHTMETA: "right meta",
+}
 
 
 def log(message: str) -> None:
@@ -105,13 +113,15 @@ def describe(held: set[str], code: int) -> str:
     return "+".join(sorted(held) + [KEY_NAMES.get(code, f"key{code}")])
 
 
-def cec(*args: str) -> bool:
+def cec(*args: str) -> str | None:
+    """Run cec-ctl; return what it printed, or None if it failed."""
     result = subprocess.run(
         ["cec-ctl", "-d", CEC_DEVICE, *args], capture_output=True, text=True
     )
     if result.returncode != 0:
         log(f"cec-ctl {' '.join(args)} failed: {(result.stderr or result.stdout).strip()[:200]}")
-    return result.returncode == 0
+        return None
+    return result.stdout
 
 
 def claim_cec_address() -> None:
@@ -121,7 +131,41 @@ def claim_cec_address() -> None:
 
 
 def press(button: str) -> None:
+    """Press and release one of the TV's remote-control buttons, by cec-ctl's name for it."""
     cec("--to", "0", "--user-control-pressed", f"ui-cmd={button}", "--user-control-released")
+
+
+def tv_is_on() -> bool:
+    """Ask the TV for its power state. No answer counts as off."""
+    answer = cec("--to", "0", "--give-device-power-status") or ""
+    match = re.search(r"pwr-state: .*\(0x(\w+)\)", answer)
+    # 0x00 is on and 0x02 is on its way on; 0x01 standby, 0x03 on its way to standby.
+    return bool(match) and match.group(1) in ("00", "02")
+
+
+def power_toggle() -> None:
+    """Turn the TV off if it is on, on if it is not. Asking first is more reliable
+    than CEC's own power-toggle button, which TVs do not all honour."""
+    if tv_is_on():
+        cec("--to", "0", "--standby")
+    else:
+        cec("--to", "0", "--image-view-on")
+
+
+def switch_input(port: int) -> None:
+    """Show HDMI input `port` by announcing its address as the active source.
+    The TV follows that whatever is plugged in there, CEC or not."""
+    cec("--active-source", f"phys-addr={port}.0.0.0")
+
+
+# What each action does. Bind keys to these names in BINDINGS.
+ACTIONS = {
+    "volume-up": lambda: press("volume-up"),
+    "volume-down": lambda: press("volume-down"),
+    "mute": lambda: press("mute"),  # toggles: press again to unmute
+    "power-toggle": power_toggle,
+    **{f"hdmi-{n}": (lambda n=n: switch_input(n)) for n in (1, 2, 3, 4)},
+}
 
 
 def sender(jobs: queue.Queue[tuple[str, float]]) -> None:
@@ -130,7 +174,7 @@ def sender(jobs: queue.Queue[tuple[str, float]]) -> None:
     while True:
         action, queued_at = jobs.get()
         started = time.monotonic()
-        press(ACTIONS[action])
+        ACTIONS[action]()
         done = time.monotonic()
         log(
             f"  sent {action} to the TV: waited {(started - queued_at) * 1000:.0f} ms behind "
@@ -195,6 +239,7 @@ def watch_unassigned_button(path: str, jobs: queue.Queue[tuple[str, float]], lea
 def read_keys(path: str, jobs: queue.Queue[tuple[str, float]], learn: bool) -> None:
     """Read one keyboard until it is unplugged."""
     held: set[str] = set()
+    tapped: int | None = None  # the modifier pressed with no other key, so far
     with open(path, "rb", buffering=0) as device:
         fcntl.ioctl(device, EVIOCGRAB, 1)  # keep these keys away from the desktop
         log(f"reading {os.path.realpath(path)} ({os.path.basename(path)})")
@@ -212,8 +257,19 @@ def read_keys(path: str, jobs: queue.Queue[tuple[str, float]], learn: bool) -> N
                 if kind != EV_KEY:
                     continue
                 if code in MODIFIERS:
-                    (held.add if value else held.discard)(MODIFIERS[code])
+                    if value == PRESS:
+                        held.add(MODIFIERS[code])
+                        tapped = code  # a modifier on its own, unless a key follows
+                    elif value == 0:
+                        held.discard(MODIFIERS[code])
+                        if tapped == code:  # let go with no other key in between
+                            action = BINDINGS.get((frozenset(), code))
+                            log(f"tapped {KEY_NAMES.get(code, f'key{code}')} alone (code {code}) -> {action or 'not bound'}")
+                            if action:
+                                jobs.put((action, time.monotonic()))
+                        tapped = None
                     continue
+                tapped = None
                 if value != PRESS:  # releases, and auto-repeat while held
                     if learn:
                         log(f"{'released' if value == 0 else 'repeat'} {describe(held, code)}")

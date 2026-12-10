@@ -151,11 +151,25 @@ refuses it, it falls back to `KEY_TV` plus `HDMI_STEPS[N]` presses of `KEY_HDMI`
 a TV remote. It is set up for the XP-Pen ACK05 wireless shortcut remote, which
 Linux lists as "Hanvon Ugee Shortcut Remote".
 
-| Control                  | Does        |
-| ------------------------ | ----------- |
-| Dial clockwise           | Volume up   |
-| Dial anticlockwise       | Volume down |
-| Dial centre button       | Mute toggle |
+| Control             | Sends              | Does                          |
+| ------------------- | ------------------ | ----------------------------- |
+| Dial clockwise      | Ctrl + keypad +    | Volume up                     |
+| Dial anticlockwise  | Ctrl + keypad -    | Volume down                   |
+| Dial centre button  | nothing (see below) | Mute toggle                  |
+| Button              | Ctrl + S           | Power: off if on, on if off   |
+| Button              | Shift, alone       | Switch to HDMI 1              |
+| Button              | Ctrl + O           | Switch to HDMI 2              |
+| Button              | Ctrl, alone        | Switch to HDMI 3              |
+| Button              | Ctrl + N           | Switch to HDMI 4              |
+
+The "Sends" column is what the remote sends out of the box, which is how
+`keyboard.py` tells the buttons apart; reassigning them in XP-Pen's own
+software changes it.
+
+Power asks the TV whether it is on before sending standby or wake, which is
+more reliable than CEC's own power-toggle button. Input switching announces the
+chosen port's address as the active source, and the TV follows that whether or
+not the device on that port speaks CEC.
 
 It talks to the TV over HDMI-CEC through the HDMI cable the Pi already uses,
 not over the network, so none of the TV setup above is needed for it: no
@@ -177,8 +191,11 @@ Every key press is printed as it arrives, to the millisecond, with the
 command it triggers, and each command sent to the TV is printed with how long
 it waited behind earlier ones and how long CEC took. To bind another button,
 press it, and add the modifiers and key code it prints
-(`pressed ctrl+keypad+ (code 78)`) to `BINDINGS` at the top of `keyboard.py`. `ACTIONS` lists what can be sent; any
-CEC button name `cec-ctl` accepts as a `ui-cmd` works.
+(`pressed ctrl+keypad+ (code 78)`) to `BINDINGS` at the top of `keyboard.py`.
+A button that sends a modifier on its own (`tapped left shift alone (code
+42)`) is bound with no modifiers held, and acts when it is let go. `ACTIONS`
+lists what a binding can do: volume, mute, power and `hdmi-1` to `hdmi-4`;
+`press()` sends any other TV remote button `cec-ctl` knows as a `ui-cmd`.
 
 The dial's centre button has no key assigned in the remote, so Linux sees no
 key press from it at all. The remote only sends an empty keyboard report on its
