@@ -30,6 +30,7 @@ from __future__ import annotations
 import argparse
 import fcntl
 import glob
+import json
 import os
 import queue
 import re
@@ -39,6 +40,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.request
 
 # Which input device to read. A glob, so it survives the receiver being moved
 # to another USB port.
@@ -139,11 +141,30 @@ def press(button: str) -> None:
 
 
 def tv_is_on() -> bool:
-    """Ask the TV for its power state. No answer counts as off."""
+    """Ask the TV for its power state over CEC. The TV doesn't always answer
+    there, so with no answer ask over the network (if TV_IP is set); no answer
+    at all counts as off."""
     answer = cec("--to", "0", "--give-device-power-status") or ""
     match = re.search(r"pwr-state: .*\(0x(\w+)\)", answer)
-    # 0x00 is on and 0x02 is on its way on; 0x01 standby, 0x03 on its way to standby.
-    return bool(match) and match.group(1) in ("00", "02")
+    if match:
+        # 0x00 is on and 0x02 is on its way on; 0x01 standby, 0x03 on its way to standby.
+        return match.group(1) in ("00", "02")
+    state = network_power_state()
+    log(f"  TV gave no power state over CEC; over the network it says {state or 'nothing'}")
+    return state == "on"
+
+
+def network_power_state() -> str | None:
+    """The TV's PowerState from its info page, which needs no pairing: "on",
+    "standby", or None when TV_IP is unset or the TV doesn't answer."""
+    ip = os.environ.get("TV_IP")
+    if not ip:
+        return None
+    try:
+        with urllib.request.urlopen(f"http://{ip}:8001/api/v2/", timeout=2) as response:
+            return json.load(response).get("device", {}).get("PowerState", "on")
+    except (OSError, ValueError):
+        return None
 
 
 def power_toggle() -> None:
