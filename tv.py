@@ -377,6 +377,10 @@ def cmd_key(args) -> None:
 
 
 def set_game_mode(mode: str) -> None:
+    # Leaving the settings menu drops the TV on its home screen, so note the input
+    # being watched and go back to it afterwards.
+    sources = list_inputs()
+    current = [s for s in sources if str(s.get("currentSource")).lower() == "true"]
     tv = connect()
     for key in GAME_MODE_MENU_KEYS + GAME_MODE_CHOICE_KEYS[mode] + ["KEY_ENTER", "KEY_EXIT"]:
         # samsungtvws waits a whole second after each key unless told otherwise.
@@ -384,6 +388,10 @@ def set_game_mode(mode: str) -> None:
         tv.send_key(key, key_press_delay=MENU_OPEN_DELAY if opens else MENU_DELAY)
     GAME_MODE_FILE.parent.mkdir(parents=True, exist_ok=True)
     GAME_MODE_FILE.write_text(mode + "\n")
+    if current:
+        # Launch it even though the TV still calls it current: the home screen is
+        # drawn over the input rather than replacing it.
+        bff_request("launch.extsource", {"requestId": current[0]["sourceId"]})
 
 
 def cmd_game_mode(args) -> None:

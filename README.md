@@ -102,7 +102,8 @@ uv run tv game-mode on  # Game Mode on, off, or toggle between them
 `game-mode` steps through the TV's settings menu (Menu > Advanced Features >
 Game Mode Settings > Game Mode), since there is no remote key or API call for it:
 Samsung's Game key only ever sets Auto, which reacts to consoles but not PCs. It
-takes about six seconds and the menu flashes up on screen. The TV can't be
+takes about six seconds and the menu flashes up on screen; leaving the menu
+lands on the home screen, so it then switches back to the input that was showing. The TV can't be
 asked what Game Mode is set to, so `toggle` remembers the last setting in
 `~/.config/samsungtv/game-mode`; if it gets out of step, run `on` or `off`
 once. Change `GAME_MODE_MENU_KEYS` in `tv.py` if a firmware update moves the
