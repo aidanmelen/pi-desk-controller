@@ -102,7 +102,7 @@ uv run tv game-mode on  # Game Mode on, off, or toggle between them
 `game-mode` steps through the TV's settings menu (Menu > Advanced Features >
 Game Mode Settings > Game Mode), since there is no remote key or API call for it:
 Samsung's Game key only ever sets Auto, which reacts to consoles but not PCs. It
-takes about six seconds and the menu flashes up on screen; leaving the menu
+takes about eight seconds and the menu flashes up on screen; leaving the menu
 lands on the home screen, so it then switches back to the input that was showing. The TV can't be
 asked what Game Mode is set to, so `toggle` remembers the last setting in
 `~/.config/samsungtv/game-mode`; if it gets out of step, run `on` or `off`
@@ -144,7 +144,7 @@ uv run tv info
 | `TV_DEBUG`      | unset              | Set to any value to print the quick-settings channel traffic. |
 | `TV_MENU_DELAY` | `0.15`             | Seconds between arrow presses in the settings menu (`game-mode`). |
 | `TV_MENU_OPEN_DELAY` | `0.8`         | Seconds to wait after a key that opens a menu, before the next press. |
-| `TV_KEYBOARD`   | XP-Pen remote      | Keyboard only: input device to read, a glob under `/dev/input/by-id/`. |
+| `TV_KEYBOARD`   | XP-Pen remote      | Keyboard only: input devices to read, a glob under `/dev/input/by-id/`; all matches are read. |
 | `TV_CEC_DEVICE` | `/dev/cec0`        | Keyboard only: CEC device for the HDMI port the TV is on.     |
 | `TV_CEC_NAME`   | `Raspberry Pi`     | Keyboard only: name the TV shows for the Pi.                  |
 | `TV_UNASSIGNED_BUTTON` | `mute`      | Keyboard only: what the dial's centre button does; empty for nothing. |
@@ -207,8 +207,10 @@ python3 keyboard.py --learn   # also print key releases and raw HID reports
 
 While it runs it grabs the keyboard, so the keys reach only `keyboard.py` and
 not the desktop; the dial sends Ctrl + keypad +/-, which would otherwise zoom
-the window in focus. Unplugging the receiver is fine: it waits for the keyboard
-to come back.
+the window in focus. It reads every device matching `TV_KEYBOARD` at once, so
+the remote works over its wireless receiver and its USB cable alike, and picks
+up either when it is plugged in later. Unplugging the receiver is fine: it
+waits for the keyboard to come back.
 
 Every key press is printed as it arrives, to the millisecond, with the
 command it triggers, and each command sent to the TV is printed with how long

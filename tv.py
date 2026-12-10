@@ -73,9 +73,13 @@ MENU_OPEN_DELAY = float(os.environ.get("TV_MENU_OPEN_DELAY", "0.8"))
 GAME_MODE_FILE = Path.home() / ".config" / "samsungtv" / "game-mode"
 # Menu > Advanced Features > Game Mode Settings > Game Mode, which opens a list of
 # Auto, On and Off. Adjust if a firmware update moves the menu.
+# The menu opens wherever it was last left, so climb to its top first (Up stops
+# there, two rows above Picture) and count down from there: Picture, Sound,
+# Connections, then Advanced Features.
 GAME_MODE_MENU_KEYS = (
     ["KEY_EXIT", "KEY_MENU"]
-    + ["KEY_DOWN"] * 4 + ["KEY_ENTER"]  # Advanced Features
+    + ["KEY_UP"] * 8
+    + ["KEY_DOWN"] * 5 + ["KEY_ENTER"]  # Advanced Features
     + ["KEY_DOWN"] * 4 + ["KEY_ENTER"]  # Game Mode Settings
     + ["KEY_ENTER"]                     # Game Mode, the first item
 )

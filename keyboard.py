@@ -201,9 +201,20 @@ def sender(jobs: queue.Queue[tuple[str, float]]) -> None:
         )
 
 
-def find_keyboard() -> str | None:
-    matches = sorted(glob.glob(KEYBOARD))
-    return matches[0] if matches else None
+def find_keyboards() -> list[str]:
+    """Every input device matching KEYBOARD. The remote shows up twice when its
+    cable is plugged in as well as its wireless receiver, and either may be the
+    one sending keys."""
+    return sorted(glob.glob(KEYBOARD))
+
+
+def read_keys_until_gone(path: str, jobs: queue.Queue[tuple[str, float]], learn: bool) -> None:
+    try:
+        read_keys(path, jobs, learn)
+    except PermissionError:
+        log(f"No permission to read {path}. Add this user to the input group.")
+    except OSError as e:  # unplugged mid-read
+        log(f"keyboard {os.path.basename(path)} went away ({e.strerror})")
 
 
 def raw_channel(event_path: str) -> str | None:
@@ -313,23 +324,24 @@ def main() -> None:
     jobs: queue.Queue[tuple[str, float]] = queue.Queue()
     threading.Thread(target=sender, args=(jobs,), daemon=True).start()
 
+    # Read every matching keyboard at once, each in its own thread, and pick up
+    # ones plugged in later.
+    readers: dict[str, threading.Thread] = {}
     waiting = False
     while True:
-        path = find_keyboard()
-        if path is None:
-            if not waiting:
-                log(f"waiting for a keyboard matching {KEYBOARD}")
-                waiting = True
-            time.sleep(2)
-            continue
-        waiting = False
-        try:
-            read_keys(path, jobs, args.learn)
-        except PermissionError:
-            sys.exit(f"No permission to read {path}. Add this user to the input group.")
-        except OSError as e:  # receiver unplugged mid-read
-            log(f"keyboard went away ({e.strerror})")
-        time.sleep(1)
+        readers = {device: t for device, t in readers.items() if t.is_alive()}
+        paths = find_keyboards()
+        if not paths and not readers and not waiting:
+            log(f"waiting for a keyboard matching {KEYBOARD}")
+        waiting = not paths and not readers
+        for path in paths:
+            device = os.path.realpath(path)
+            if device not in readers:
+                readers[device] = threading.Thread(
+                    target=read_keys_until_gone, args=(path, jobs, args.learn), daemon=True
+                )
+                readers[device].start()
+        time.sleep(2)
 
 
 if __name__ == "__main__":
