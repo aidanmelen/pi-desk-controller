@@ -13,6 +13,7 @@ Commands:
     tv next-hdmi     step to the next source
     tv source        open the TV's input menu
     tv key KEY_NAME  send any remote key, e.g. KEY_VOLUP
+    tv game-mode X   set Game Mode on or off, or toggle between them
 
 TV_IP must be set to the TV's address, and `on` additionally needs TV_MAC. Both are
 specific to your TV, so neither has a default. Other settings can be changed here or
@@ -62,6 +63,29 @@ TOKEN_FILE = Path.home() / ".config" / "samsungtv" / "token"
 HDMI_STEPS = {1: 1, 2: 2, 3: 3, 4: 4}
 # Seconds to wait after each source change before pressing the next key.
 STEP_DELAY = float(os.environ.get("TV_STEP_DELAY", "1.5"))
+# Seconds between key presses when walking the settings menu.
+MENU_DELAY = float(os.environ.get("TV_MENU_DELAY", "0.15"))
+# Seconds to wait after a key that opens a menu, so the menu is there before the
+# next arrow press. Arrows sent too soon land in the menu behind it.
+MENU_OPEN_DELAY = float(os.environ.get("TV_MENU_OPEN_DELAY", "0.8"))
+# The TV can't be asked what Game Mode is set to, so `game-mode toggle` remembers
+# what it last set here.
+GAME_MODE_FILE = Path.home() / ".config" / "samsungtv" / "game-mode"
+# Menu > Advanced Features > Game Mode Settings > Game Mode, which opens a list of
+# Auto, On and Off. Adjust if a firmware update moves the menu.
+GAME_MODE_MENU_KEYS = (
+    ["KEY_EXIT", "KEY_MENU"]
+    + ["KEY_DOWN"] * 4 + ["KEY_ENTER"]  # Advanced Features
+    + ["KEY_DOWN"] * 4 + ["KEY_ENTER"]  # Game Mode Settings
+    + ["KEY_ENTER"]                     # Game Mode, the first item
+)
+# Two Downs reach Off, the bottom of the list, wherever the list opens; On is one
+# above it. So neither depends on the current setting. (Auto only reacts to
+# consoles, not PCs, which is why it is not offered.)
+GAME_MODE_CHOICE_KEYS = {
+    "off": ["KEY_DOWN", "KEY_DOWN"],
+    "on": ["KEY_DOWN", "KEY_DOWN", "KEY_UP"],
+}
 
 
 def require_tv_ip() -> None:
@@ -352,6 +376,25 @@ def cmd_key(args) -> None:
     connect().send_key(args.name)
 
 
+def set_game_mode(mode: str) -> None:
+    tv = connect()
+    for key in GAME_MODE_MENU_KEYS + GAME_MODE_CHOICE_KEYS[mode] + ["KEY_ENTER", "KEY_EXIT"]:
+        # samsungtvws waits a whole second after each key unless told otherwise.
+        opens = key in ("KEY_MENU", "KEY_ENTER")
+        tv.send_key(key, key_press_delay=MENU_OPEN_DELAY if opens else MENU_DELAY)
+    GAME_MODE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    GAME_MODE_FILE.write_text(mode + "\n")
+
+
+def cmd_game_mode(args) -> None:
+    mode = args.mode
+    if mode == "toggle":
+        last = GAME_MODE_FILE.read_text().strip() if GAME_MODE_FILE.exists() else "off"
+        mode = "off" if last == "on" else "on"
+    set_game_mode(mode)
+    print(f"Game Mode set to {mode}.")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Control a Samsung TV over the network.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -368,6 +411,9 @@ def main() -> None:
     key = sub.add_parser("key")
     key.add_argument("name")
     key.set_defaults(func=cmd_key)
+    game = sub.add_parser("game-mode")
+    game.add_argument("mode", choices=["on", "off", "toggle"])
+    game.set_defaults(func=cmd_game_mode)
     args = parser.parse_args()
     require_tv_ip()
     pin_traffic_to_interface(TV_IFACE)
