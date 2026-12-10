@@ -176,6 +176,7 @@ Linux lists as "Hanvon Ugee Shortcut Remote".
 | Button              | Ctrl, alone        | Switch to HDMI 3              |
 | Button              | Ctrl + N           | Switch to HDMI 4              |
 | Button              | Ctrl + Z           | Game Mode: on if off, off if on |
+| Button              | Ctrl + Shift + Z   | Back                          |
 
 The "Sends" column is what the remote sends out of the box, which is how
 `keyboard.py` tells the buttons apart; reassigning them in XP-Pen's own
@@ -188,10 +189,11 @@ not the device on that port speaks CEC.
 
 It talks to the TV over HDMI-CEC through the HDMI cable the Pi already uses,
 not over the network, so none of the TV setup above is needed for it: no
-`TV_IP`, no IP Remote, no Allow prompt. The one exception is Game Mode, which
-CEC can't reach: that button runs `tv game-mode toggle` over the network, so it
-needs `TV_IP` set, the Pi paired with the TV, and `uv sync` run next to
-`keyboard.py`.
+`TV_IP`, no IP Remote, no Allow prompt. The exceptions are Game Mode, which
+CEC can't reach, and Back, which the TV ignores over CEC in its own menus:
+those buttons run `tv game-mode toggle` and `tv key KEY_RETURN` over the
+network, so they need `TV_IP` set, the Pi paired with the TV, and `uv sync` run
+next to `keyboard.py`. Back takes about a second that way.
 
 While `keyboard.py` is not running, the remote is just a keyboard, and its
 buttons reach whatever window has focus. In a terminal the Game Mode button's
@@ -219,8 +221,8 @@ press it, and add the modifiers and key code it prints
 (`pressed ctrl+keypad+ (code 78)`) to `BINDINGS` at the top of `keyboard.py`.
 A button that sends a modifier on its own (`tapped left shift alone (code
 42)`) is bound with no modifiers held, and acts when it is let go. `ACTIONS`
-lists what a binding can do: volume, mute, power, `hdmi-1` to `hdmi-4` and
-`game-mode`;
+lists what a binding can do: volume, mute, back, power, `hdmi-1` to `hdmi-4`
+and `game-mode`;
 `press()` sends any other TV remote button `cec-ctl` knows as a `ui-cmd`.
 
 The dial's centre button has no key assigned in the remote, so Linux sees no
