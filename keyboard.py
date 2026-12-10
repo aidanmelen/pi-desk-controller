@@ -57,7 +57,7 @@ KEY_LEFTSHIFT, KEY_RIGHTSHIFT = 42, 54
 KEY_LEFTALT, KEY_RIGHTALT = 56, 100
 KEY_LEFTMETA, KEY_RIGHTMETA = 125, 126
 KEY_KPMINUS, KEY_KPPLUS = 74, 78
-KEY_O, KEY_S, KEY_N, KEY_Z = 24, 31, 49, 44
+KEY_O, KEY_S, KEY_N, KEY_Z, KEY_SPACE = 24, 31, 49, 44, 57
 
 MODIFIERS = {
     KEY_LEFTCTRL: "ctrl", KEY_RIGHTCTRL: "ctrl",
@@ -75,7 +75,8 @@ BINDINGS: dict[tuple[frozenset[str], int], str] = {
     (frozenset({"ctrl"}), KEY_O): "hdmi-2",
     (frozenset({"ctrl"}), KEY_N): "hdmi-4",
     (frozenset({"ctrl"}), KEY_Z): "game-mode",
-    (frozenset({"ctrl", "shift"}), KEY_Z): "back",  # Game Mode on <-> off
+    (frozenset({"ctrl", "shift"}), KEY_Z): "back",
+    (frozenset(), KEY_SPACE): "light-toggle",  # Game Mode on <-> off
     # A modifier on its own, tapped and let go with no other key, is bound with
     # no modifiers held: (frozenset(), KEY_LEFTSHIFT). It acts on release.
     (frozenset(), KEY_LEFTSHIFT): "hdmi-1",
@@ -98,7 +99,7 @@ EVIOCGRAB = 0x40044590  # _IOW('E', 0x90, int)
 
 # Names for the key codes this keyboard is known to send, for the log.
 KEY_NAMES = {
-    KEY_KPPLUS: "keypad+", KEY_KPMINUS: "keypad-", KEY_O: "O", KEY_S: "S", KEY_N: "N", KEY_Z: "Z",
+    KEY_KPPLUS: "keypad+", KEY_KPMINUS: "keypad-", KEY_O: "O", KEY_S: "S", KEY_N: "N", KEY_Z: "Z", KEY_SPACE: "space",
     KEY_LEFTCTRL: "left ctrl", KEY_RIGHTCTRL: "right ctrl",
     KEY_LEFTSHIFT: "left shift", KEY_RIGHTSHIFT: "right shift",
     KEY_LEFTALT: "left alt", KEY_RIGHTALT: "right alt",
@@ -184,6 +185,49 @@ def game_mode_toggle() -> None:
     tv_command("game-mode", "toggle")
 
 
+# A Logitech Litra Glow (or Beam) plugged into the Pi, driven over its USB HID channel.
+# Needs deploy/71-logitech-litra.rules so the input group can write to it.
+LIGHT_LUMENS = int(os.environ.get("TV_LIGHT_LUMENS", "120"))
+light_on = False  # the light can't be asked, so remember what was last set
+
+
+def litra_device() -> str | None:
+    for node in glob.glob("/sys/class/hidraw/hidraw*"):
+        try:
+            with open(f"{node}/device/uevent") as uevent:
+                if "Litra" in uevent.read():
+                    return "/dev/" + os.path.basename(node)
+        except OSError:
+            continue
+    return None
+
+
+def litra_send(device: str, *data: int) -> None:
+    """One 20-byte output report: 0x11 0xff 0x04, a command, its arguments."""
+    with open(device, "wb", buffering=0) as light:
+        light.write(bytes([0x11, 0xFF, 0x04, *data]).ljust(20, b"\0"))
+
+
+def light_toggle() -> None:
+    """Turn the Litra on at LIGHT_LUMENS if it was off, off if it was on."""
+    global light_on
+    device = litra_device()
+    if not device:
+        log("  no Litra light plugged in")
+        return
+    try:
+        if light_on:
+            litra_send(device, 0x1C, 0x00)  # power off
+        else:
+            litra_send(device, 0x1C, 0x01)  # power on
+            litra_send(device, 0x4C, 0x00, max(20, min(250, LIGHT_LUMENS)))  # brightness
+    except PermissionError:
+        log(f"  no permission to write {device}. Install deploy/71-logitech-litra.rules.")
+        return
+    light_on = not light_on
+    log(f"  light {'on' if light_on else 'off'}")
+
+
 # What each action does. Bind keys to these names in BINDINGS.
 ACTIONS = {
     "volume-up": lambda: press("volume-up"),
@@ -193,7 +237,8 @@ ACTIONS = {
     "back": lambda: tv_command("key", "KEY_RETURN"),
     "power-toggle": power_toggle,
     **{f"hdmi-{n}": (lambda n=n: switch_input(n)) for n in (1, 2, 3, 4)},
-    "game-mode": game_mode_toggle,  # on <-> off, over the network
+    "game-mode": game_mode_toggle,
+    "light-toggle": light_toggle,  # Litra on at LIGHT_LUMENS, or off  # on <-> off, over the network
 }
 
 
@@ -206,8 +251,8 @@ def sender(jobs: queue.Queue[tuple[str, float]]) -> None:
         ACTIONS[action]()
         done = time.monotonic()
         log(
-            f"  sent {action} to the TV: waited {(started - queued_at) * 1000:.0f} ms behind "
-            f"earlier presses, CEC took {(done - started) * 1000:.0f} ms"
+            f"  did {action}: waited {(started - queued_at) * 1000:.0f} ms behind "
+            f"earlier presses, took {(done - started) * 1000:.0f} ms"
         )
 
 

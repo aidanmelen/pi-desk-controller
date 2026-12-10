@@ -149,6 +149,7 @@ uv run tv info
 | `TV_CEC_NAME`   | `Raspberry Pi`     | Keyboard only: name the TV shows for the Pi.                  |
 | `TV_UNASSIGNED_BUTTON` | `mute`      | Keyboard only: what the dial's centre button does; empty for nothing. |
 | `TV_COMMAND`    | `.venv/bin/tv`     | Keyboard only: the `tv` command used for Game Mode.           |
+| `TV_LIGHT_LUMENS` | `120`            | Keyboard only: brightness the light button turns a Litra on at (20-250). |
 
 Set `TV_IFACE` on macOS if an always-on VPN swallows the route to the TV: the
 script then pins its IPv4 traffic to that port with `IP_BOUND_IF`, the same
@@ -177,6 +178,7 @@ Linux lists as "Hanvon Ugee Shortcut Remote".
 | Button              | Ctrl + N           | Switch to HDMI 4              |
 | Button              | Ctrl + Z           | Game Mode: on if off, off if on |
 | Button              | Ctrl + Shift + Z   | Back                          |
+| Button              | Space              | Litra light: on at 120 lm, or off |
 
 The "Sends" column is what the remote sends out of the box, which is how
 `keyboard.py` tells the buttons apart; reassigning them in XP-Pen's own
@@ -221,8 +223,8 @@ press it, and add the modifiers and key code it prints
 (`pressed ctrl+keypad+ (code 78)`) to `BINDINGS` at the top of `keyboard.py`.
 A button that sends a modifier on its own (`tapped left shift alone (code
 42)`) is bound with no modifiers held, and acts when it is let go. `ACTIONS`
-lists what a binding can do: volume, mute, back, power, `hdmi-1` to `hdmi-4`
-and `game-mode`;
+lists what a binding can do: volume, mute, back, power, `hdmi-1` to `hdmi-4`,
+`game-mode` and `light-toggle`;
 `press()` sends any other TV remote button `cec-ctl` knows as a `ui-cmd`.
 
 The dial's centre button has no key assigned in the remote, so Linux sees no
@@ -244,12 +246,25 @@ sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=hidraw
 
 Without it everything except the centre button still works.
 
+The light button drives a Logitech Litra Glow (or Beam) plugged into the Pi by
+USB, over its HID channel, which is also root-only by default. A Litra plugged
+into the TV or a charger gets power but no commands. Install its rule too:
+
+```sh
+sudo cp deploy/71-logitech-litra.rules /etc/udev/rules.d/
+sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=hidraw
+```
+
+The light can't be asked whether it is on, so the button remembers what it
+last did, starting from off; after switching the light by hand, one extra
+press brings it back in step.
+
 ### Run it as a service on the Pi
 
 ```sh
 sudo rsync -a --exclude .venv ./ /opt/samsung-tv-controller/
 (cd /opt/samsung-tv-controller && sudo uv sync)  # the `tv` command, for Game Mode
-sudo cp deploy/70-xppen-shortcut-remote.rules /etc/udev/rules.d/
+sudo cp deploy/70-xppen-shortcut-remote.rules deploy/71-logitech-litra.rules /etc/udev/rules.d/
 sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=hidraw
 sudo cp deploy/samsung-tv-keyboard.service /etc/systemd/system/
 sudo systemctl enable --now samsung-tv-keyboard

@@ -1,0 +1,2 @@
+# Let the input group control Logitech Litra Glow (c900), Beam (c901) and Beam LX (c903).
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="c900|c901|c903", GROUP="input", MODE="0660"
