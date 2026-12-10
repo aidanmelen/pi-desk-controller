@@ -74,7 +74,8 @@ BINDINGS: dict[tuple[frozenset[str], int], str] = {
     (frozenset({"ctrl"}), KEY_S): "power-toggle",
     (frozenset({"ctrl"}), KEY_O): "hdmi-2",
     (frozenset({"ctrl"}), KEY_N): "hdmi-4",
-    (frozenset({"ctrl"}), KEY_Z): "game-mode",  # Game Mode on <-> off
+    (frozenset({"ctrl"}), KEY_Z): "game-mode",
+    (frozenset({"ctrl", "shift"}), KEY_Z): "back",  # Game Mode on <-> off
     # A modifier on its own, tapped and let go with no other key, is bound with
     # no modifiers held: (frozenset(), KEY_LEFTSHIFT). It acts on release.
     (frozenset(), KEY_LEFTSHIFT): "hdmi-1",
@@ -159,21 +160,28 @@ def switch_input(port: int) -> None:
     cec("--active-source", f"phys-addr={port}.0.0.0")
 
 
-# Game Mode has no CEC command, so it goes over the network with the `tv` command
-# (tv.py), which needs TV_IP set and the Pi paired with the TV.
+# Game Mode and Back can't be done over CEC, so they go over the network with the
+# `tv` command (tv.py), which needs TV_IP set and the Pi paired with the TV.
 TV_COMMAND = os.environ.get(
     "TV_COMMAND", os.path.join(os.path.dirname(os.path.abspath(__file__)), ".venv", "bin", "tv")
 )
 
 
-def game_mode_toggle() -> None:
-    """Switch Game Mode between On and Off, through the TV's settings menu."""
+def tv_command(*args: str) -> None:
+    """Run the `tv` command, which reaches the TV over the network."""
     command = TV_COMMAND if os.path.exists(TV_COMMAND) else shutil.which("tv")
     if not command:
-        log(f"can't toggle Game Mode: {TV_COMMAND} not found. Run `uv sync` here.")
+        log(f"can't run tv {' '.join(args)}: {TV_COMMAND} not found. Run `uv sync` here.")
         return
-    result = subprocess.run([command, "game-mode", "toggle"], capture_output=True, text=True)
-    log(f"  {(result.stdout or result.stderr).strip()[:200]}")
+    result = subprocess.run([command, *args], capture_output=True, text=True)
+    output = (result.stdout or result.stderr).strip()
+    if output:
+        log(f"  {output[:200]}")
+
+
+def game_mode_toggle() -> None:
+    """Switch Game Mode between On and Off, through the TV's settings menu."""
+    tv_command("game-mode", "toggle")
 
 
 # What each action does. Bind keys to these names in BINDINGS.
@@ -181,6 +189,8 @@ ACTIONS = {
     "volume-up": lambda: press("volume-up"),
     "volume-down": lambda: press("volume-down"),
     "mute": lambda: press("mute"),  # toggles: press again to unmute
+    # The TV ignores CEC's Back in its own menus, so send its remote's Return key.
+    "back": lambda: tv_command("key", "KEY_RETURN"),
     "power-toggle": power_toggle,
     **{f"hdmi-{n}": (lambda n=n: switch_input(n)) for n in (1, 2, 3, 4)},
     "game-mode": game_mode_toggle,  # on <-> off, over the network
