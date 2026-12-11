@@ -88,7 +88,7 @@ GAME_MODE_FILE = Path.home() / ".config" / "samsungtv" / "game-mode"
 # seconds after it instead of the usual delay: the first menu is ready quickly, but
 # the Game Mode pages are slow, and a click sent too soon there is lost.
 GAME_MODE_MENU_KEYS = (
-    ["KEY_EXIT", ("KEY_MENU", 0.3)]
+    [("KEY_MENU", 0.3)]  # no KEY_EXIT first: with no menu open it can bring up the home screen
     + ["KEY_DOWN"] * 4 + ["KEY_ENTER"]         # Advanced Features
     + ["KEY_DOWN"] * 5 + [("KEY_ENTER", 1.0)]  # Game Mode Settings
     + [("KEY_ENTER", 0.8)]                     # Game Mode, the first item

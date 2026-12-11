@@ -62,7 +62,7 @@ KEY_LEFTSHIFT, KEY_RIGHTSHIFT = 42, 54
 KEY_LEFTALT, KEY_RIGHTALT = 56, 100
 KEY_LEFTMETA, KEY_RIGHTMETA = 125, 126
 KEY_KPMINUS, KEY_KPPLUS = 74, 78
-KEY_O, KEY_S, KEY_N, KEY_Z, KEY_SPACE = 24, 31, 49, 44, 57
+KEY_O, KEY_S, KEY_N, KEY_Z, KEY_SPACE, KEY_F5 = 24, 31, 49, 44, 57, 63
 
 MODIFIERS = {
     KEY_LEFTCTRL: "ctrl", KEY_RIGHTCTRL: "ctrl",
@@ -77,15 +77,15 @@ BINDINGS: dict[tuple[frozenset[str], int], str] = {
     (frozenset({"ctrl"}), KEY_KPPLUS): "volume-up",     # dial clockwise
     (frozenset({"ctrl"}), KEY_KPMINUS): "volume-down",  # dial anticlockwise
     (frozenset({"ctrl"}), KEY_S): "power-toggle",
-    (frozenset({"ctrl"}), KEY_O): "hdmi-2",
-    (frozenset({"ctrl"}), KEY_N): "hdmi-4",
-    (frozenset({"ctrl"}), KEY_Z): "game-mode",
-    (frozenset({"ctrl", "shift"}), KEY_Z): "pause",  # stop all TV commands for a moment
+    (frozenset({"ctrl"}), KEY_N): "hdmi-2",
+    (frozenset(), KEY_F5): "hdmi-4",
+    (frozenset({"ctrl"}), KEY_O): "pause",  # stop all TV commands for a moment
     (frozenset(), KEY_SPACE): "light-toggle",
     # A modifier on its own, tapped and let go with no other key, is bound with
-    # no modifiers held: (frozenset(), KEY_LEFTSHIFT). It acts on release.
-    (frozenset(), KEY_LEFTSHIFT): "hdmi-1",
-    (frozenset(), KEY_LEFTCTRL): "hdmi-3",
+    # no modifiers held: (frozenset(), KEY_LEFTCTRL). It acts on release.
+    (frozenset(), KEY_LEFTSHIFT): "game-mode",
+    (frozenset(), KEY_LEFTCTRL): "hdmi-1",
+    (frozenset(), KEY_LEFTALT): "hdmi-3",
 }
 
 # What the centre button of the ACK05 dial does. That button has no key assigned
@@ -104,7 +104,7 @@ EVIOCGRAB = 0x40044590  # _IOW('E', 0x90, int)
 
 # Names for the key codes this keyboard is known to send, for the log.
 KEY_NAMES = {
-    KEY_KPPLUS: "keypad+", KEY_KPMINUS: "keypad-", KEY_O: "O", KEY_S: "S", KEY_N: "N", KEY_Z: "Z", KEY_SPACE: "space",
+    KEY_KPPLUS: "keypad+", KEY_KPMINUS: "keypad-", KEY_O: "O", KEY_S: "S", KEY_N: "N", KEY_Z: "Z", KEY_SPACE: "space", KEY_F5: "F5",
     KEY_LEFTCTRL: "left ctrl", KEY_RIGHTCTRL: "right ctrl",
     KEY_LEFTSHIFT: "left shift", KEY_RIGHTSHIFT: "right shift",
     KEY_LEFTALT: "left alt", KEY_RIGHTALT: "right alt",

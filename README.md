@@ -175,12 +175,12 @@ Linux lists as "Hanvon Ugee Shortcut Remote".
 | Dial anticlockwise  | Ctrl + keypad -    | Volume down                   |
 | Dial centre button  | nothing (see below) | Mute toggle                  |
 | Button              | Ctrl + S           | Power: off if on, on if off   |
-| Button              | Shift, alone       | Switch to HDMI 1              |
-| Button              | Ctrl + O           | Switch to HDMI 2              |
-| Button              | Ctrl, alone        | Switch to HDMI 3              |
-| Button              | Ctrl + N           | Switch to HDMI 4              |
-| Button              | Ctrl + Z           | Game Mode: on if off, off if on |
-| Button              | Ctrl + Shift + Z   | Pause: stop all TV commands for 5 s |
+| Button              | Ctrl, alone        | Switch to HDMI 1              |
+| Button              | Ctrl + N           | Switch to HDMI 2              |
+| Button              | Alt, alone         | Switch to HDMI 3              |
+| Button              | F5                 | Switch to HDMI 4              |
+| Button              | Shift, alone       | Game Mode: on if off, off if on |
+| Button              | Ctrl + O           | Pause: stop all TV commands for 5 s |
 | Button              | Space              | Litra light: on at 105 lm, or off |
 
 The "Sends" column is what the remote sends out of the box, which is how
@@ -205,9 +205,9 @@ menu walk halts where it is), and ignores TV buttons for the next 5 seconds.
 The light button keeps working.
 
 While `keyboard.py` is not running, the remote is just a keyboard, and its
-buttons reach whatever window has focus. In a terminal the Game Mode button's
-Ctrl + Z suspends the program running there (`fg` brings it back), and the
-power button's Ctrl + S freezes the terminal's output (Ctrl + Q undoes it).
+buttons reach whatever window has focus. In a terminal the power button's
+Ctrl + S freezes the output (Ctrl + Q undoes it), and the unused Ctrl + Z button
+suspends the program running there (`fg` brings it back).
 
 ```sh
 export TV_IP=192.168.1.50
