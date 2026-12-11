@@ -4,14 +4,13 @@ After=systemd-udev-settle.service
 
 [Service]
 User=pi
-# input: read the keyboard. video: talk to the TV over /dev/cec0.
+# input: read the keyboard and the light. video: the CEC fallback, /dev/cec0.
 SupplementaryGroups=input video
 WorkingDirectory=/opt/pi-desk-controller
-# Optional: a different keyboard, or the CEC device for the Pi's other HDMI port.
+# Optional: a different keyboard.
 # Environment="TV_KEYBOARD=/dev/input/by-id/usb-Some_Keyboard-event-kbd"
-# Environment=TV_CEC_DEVICE=/dev/cec1
-# Needed for the Game Mode button, which reaches the TV over the network.
-# Environment=TV_IP=169.254.1.2
+# Required: the TV's address. Everything but the light goes over the network.
+Environment=TV_IP=169.254.1.2
 ExecStart=/usr/bin/python3 /opt/pi-desk-controller/keyboard.py
 Restart=always
 RestartSec=5

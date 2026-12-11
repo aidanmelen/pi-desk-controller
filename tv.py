@@ -7,6 +7,7 @@ Commands:
     tv info          show model, power state and MAC addresses (also a connection test)
     tv on            wake the TV with Wake-on-LAN
     tv off           turn the TV off (does nothing if it is already off)
+    tv power-toggle  turn the TV off if it is on, on if it is off
     tv hdmi N        switch straight to HDMI input N (1-4)
     tv inputs        list the TV's inputs; * marks the current one
     tv toggle        switch between HDMI 1 and HDMI 2
@@ -14,16 +15,21 @@ Commands:
     tv source        open the TV's input menu
     tv key KEY_NAME  send any remote key, e.g. KEY_VOLUP
     tv game-mode X   set Game Mode on or off, or toggle between them
+    tv serve         read commands from stdin, one per line (used by keyboard.py)
 
-TV_IP must be set to the TV's address, and `on` additionally needs TV_MAC. Both are
-specific to your TV, so neither has a default. Other settings can be changed here or
-overridden with environment variables.
+TV_IP must be set to the TV's address; it is specific to your TV, so it has no default.
+`on` also needs the TV's MAC address, which is remembered whenever the TV is seen on, or
+can be set with TV_MAC. Other settings can be changed here or overridden with environment
+variables.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import html
+import io
+import json
 import os
 import re
 import socket
@@ -48,15 +54,20 @@ except ImportError:
 # Required: the address you gave the TV. There is no sensible default, since it depends
 # on your network. `tv info` is the quickest way to check that it answers.
 TV_IP = os.environ.get("TV_IP", "")
-# The TV's wired MAC address, needed only for `on`. `tv info` shows it.
+# The TV's wired MAC address, needed only for `on`. Unset, the one last seen while the TV
+# was on is used (MAC_FILE).
 TV_MAC = os.environ.get("TV_MAC", "")
-# Where to send the wake packet. The all-ones broadcast reaches the local segment; set
-# TV_BROADCAST to the subnet's own broadcast address if your network drops it.
-BROADCAST = os.environ.get("TV_BROADCAST", "255.255.255.255")
+# Where to send the wake packet. The all-ones broadcast leaves by the default route, which
+# is the wrong port for a TV cabled straight to this machine, so a link-local TV gets its
+# own subnet's broadcast address instead.
+BROADCAST = os.environ.get("TV_BROADCAST") or (
+    "169.254.255.255" if TV_IP.startswith("169.254.") else "255.255.255.255"
+)
 # Set this to the macOS network port the TV is cabled to (e.g. en9) when a VPN would
 # otherwise swallow the route. Empty means "use the routing table", which is usually right.
 TV_IFACE = os.environ.get("TV_IFACE", "")
 TOKEN_FILE = Path.home() / ".config" / "samsungtv" / "token"
+MAC_FILE = Path.home() / ".config" / "samsungtv" / "mac"
 # This TV ignores the direct KEY_HDMI1-4 keys, so `hdmi N` jumps to the TV source with
 # KEY_TV and then presses "next source" (KEY_HDMI) this many times. Adjust if your
 # source order is different.
@@ -64,24 +75,23 @@ HDMI_STEPS = {1: 1, 2: 2, 3: 3, 4: 4}
 # Seconds to wait after each source change before pressing the next key.
 STEP_DELAY = float(os.environ.get("TV_STEP_DELAY", "1.5"))
 # Seconds between key presses when walking the settings menu.
-MENU_DELAY = float(os.environ.get("TV_MENU_DELAY", "0.15"))
+MENU_DELAY = float(os.environ.get("TV_MENU_DELAY", "0.1"))
 # Seconds to wait after a key that opens a menu, so the menu is there before the
 # next arrow press. Arrows sent too soon land in the menu behind it.
-MENU_OPEN_DELAY = float(os.environ.get("TV_MENU_OPEN_DELAY", "0.8"))
+MENU_OPEN_DELAY = float(os.environ.get("TV_MENU_OPEN_DELAY", "0.6"))
 # The TV can't be asked what Game Mode is set to, so `game-mode toggle` remembers
 # what it last set here.
 GAME_MODE_FILE = Path.home() / ".config" / "samsungtv" / "game-mode"
 # Menu > Advanced Features > Game Mode Settings > Game Mode, which opens a list of
 # Auto, On and Off. Adjust if a firmware update moves the menu.
-# The menu opens wherever it was last left, so climb to its top first (Up stops
-# there, two rows above Picture) and count down from there: Picture, Sound,
-# Connections, then Advanced Features.
+# Counts down from the row the menu opens on. A key with a number waits that many
+# seconds after it instead of the usual delay: the first menu is ready quickly, but
+# the Game Mode pages are slow, and a click sent too soon there is lost.
 GAME_MODE_MENU_KEYS = (
-    ["KEY_EXIT", "KEY_MENU"]
-    + ["KEY_UP"] * 8
-    + ["KEY_DOWN"] * 5 + ["KEY_ENTER"]  # Advanced Features
-    + ["KEY_DOWN"] * 4 + ["KEY_ENTER"]  # Game Mode Settings
-    + ["KEY_ENTER"]                     # Game Mode, the first item
+    ["KEY_EXIT", ("KEY_MENU", 0.3)]
+    + ["KEY_DOWN"] * 4 + ["KEY_ENTER"]         # Advanced Features
+    + ["KEY_DOWN"] * 5 + [("KEY_ENTER", 1.0)]  # Game Mode Settings
+    + [("KEY_ENTER", 0.8)]                     # Game Mode, the first item
 )
 # Two Downs reach Off, the bottom of the list, wherever the list opens; On is one
 # above it. So neither depends on the current setting. (Auto only reacts to
@@ -155,12 +165,32 @@ def power_state() -> str | None:
 
 
 def wired_mac_from_arp() -> str | None:
-    try:
+    try:  # Linux
+        for line in Path("/proc/net/arp").read_text().splitlines()[1:]:
+            fields = line.split()
+            if fields[0] == TV_IP and fields[3] != "00:00:00:00:00:00":
+                return fields[3]
+        return None
+    except OSError:
+        pass
+    try:  # macOS
         out = subprocess.run(["arp", "-n", TV_IP], capture_output=True, text=True).stdout
     except OSError:
         return None
     match = re.search(r" at ([0-9a-f:]{11,17}) ", out, re.IGNORECASE)
     return match.group(1) if match else None
+
+
+def remember_mac() -> None:
+    """Save the TV's MAC while it answers, since it can't be looked up once it is off."""
+    mac = wired_mac_from_arp()
+    if mac and not (MAC_FILE.exists() and MAC_FILE.read_text().strip() == mac):
+        MAC_FILE.parent.mkdir(parents=True, exist_ok=True)
+        MAC_FILE.write_text(mac + "\n")
+
+
+def tv_mac() -> str:
+    return TV_MAC or (MAC_FILE.read_text().strip() if MAC_FILE.exists() else "")
 
 
 def send_wake_packet() -> None:
@@ -169,9 +199,9 @@ def send_wake_packet() -> None:
     except ImportError:
         sys.exit('wakeonlan is missing. Install it with: pip install "samsungtvws[cli]"')
     if hasattr(wakeonlan, "wake"):  # wakeonlan 4.x
-        wakeonlan.wake(TV_MAC, host=BROADCAST)
+        wakeonlan.wake(tv_mac(), host=BROADCAST)
     else:  # wakeonlan 3.x
-        wakeonlan.send_magic_packet(TV_MAC, ip_address=BROADCAST)
+        wakeonlan.send_magic_packet(tv_mac(), ip_address=BROADCAST)
 
 
 def cmd_info(_args) -> None:
@@ -190,7 +220,8 @@ def cmd_info(_args) -> None:
     wired = wired_mac_from_arp()
     if wired:
         print(f"{'Wired MAC:':14} {wired}")
-        if wired.lower() != TV_MAC.lower():
+        remember_mac()
+        if TV_MAC and wired.lower() != TV_MAC.lower():
             print(f"Note: TV_MAC is {TV_MAC}. Set it to the wired MAC above so `on` works.")
 
 
@@ -198,10 +229,10 @@ def cmd_on(_args) -> None:
     if power_state() == "on":
         print("TV is already on.")
         return
-    if not TV_MAC:
+    if not tv_mac():
         sys.exit(
-            "Set TV_MAC to the TV's wired MAC address; `on` sends the wake packet to it. "
-            "Run `tv info` while the TV is on and copy the MAC it prints."
+            "The TV's MAC address isn't known yet; `on` sends the wake packet to it. "
+            "Run `tv info` while the TV is on to save it, or set TV_MAC."
         )
     for _ in range(3):
         send_wake_packet()
@@ -217,13 +248,14 @@ def cmd_on(_args) -> None:
             connect().send_key("KEY_POWER")
             pressed_power = True
         time.sleep(1)
-    print("Sent the wake packets, but the TV didn't report that it's on.")
+    sys.exit("Sent the wake packets, but the TV didn't report that it's on.")
 
 
 def cmd_off(_args) -> None:
     if power_state() != "on":
         print("TV is already off.")
         return
+    remember_mac()  # for turning it back on
     connect().send_key("KEY_POWER")  # KEY_POWER toggles, so only send it when the TV is on
     print("TV turned off.")
 
@@ -241,7 +273,6 @@ def bff_request(request: str, params: dict | None = None, timeout: float = 5) ->
     """Send one request on the quick-settings channel; return the TV's answer, or None
     if the channel opened but the TV didn't answer in time."""
     import base64
-    import json
     import ssl
 
     import websocket  # installed with samsungtvws
@@ -319,11 +350,9 @@ def wait_for_input(target: str, seconds: float = 4) -> bool:
 
 def switch_input_directly(number: int) -> bool:
     target = f"HDMI{number}"
+    # Switch even if the TV calls this input current: it still does while the home
+    # screen is drawn over it.
     sources = list_inputs()
-    for source in sources:
-        if input_name(str(source.get("sourceId", ""))) == target and str(source.get("currentSource")).lower() == "true":
-            print(f"Already on {target}.")
-            return True
     matches = [s for s in sources if input_name(str(s.get("sourceId", ""))) == target]
     source_id = matches[0]["sourceId"] if matches else f"s/source.layer.hdmi@{target}"
     answer = bff_request("launch.extsource", {"requestId": source_id})
@@ -372,6 +401,10 @@ def cmd_next_hdmi(_args) -> None:
     connect().send_key("KEY_HDMI")  # steps to the next source, TV included
 
 
+def cmd_power_toggle(args) -> None:
+    (cmd_off if power_state() == "on" else cmd_on)(args)
+
+
 def cmd_source(_args) -> None:
     connect().send_key("KEY_SOURCE")
 
@@ -381,21 +414,25 @@ def cmd_key(args) -> None:
 
 
 def set_game_mode(mode: str) -> None:
-    # Leaving the settings menu drops the TV on its home screen, so note the input
-    # being watched and go back to it afterwards.
+    # Note the input being watched, to go back to it afterwards.
     sources = list_inputs()
     current = [s for s in sources if str(s.get("currentSource")).lower() == "true"]
     tv = connect()
-    for key in GAME_MODE_MENU_KEYS + GAME_MODE_CHOICE_KEYS[mode] + ["KEY_ENTER", "KEY_EXIT"]:
+    for key in GAME_MODE_MENU_KEYS + GAME_MODE_CHOICE_KEYS[mode] + [("KEY_ENTER", 0.1)]:
         # samsungtvws waits a whole second after each key unless told otherwise.
-        opens = key in ("KEY_MENU", "KEY_ENTER")
-        tv.send_key(key, key_press_delay=MENU_OPEN_DELAY if opens else MENU_DELAY)
+        if isinstance(key, tuple):
+            key, delay = key
+        else:
+            delay = MENU_OPEN_DELAY if key == "KEY_ENTER" else MENU_DELAY
+        tv.send_key(key, key_press_delay=delay)
     GAME_MODE_FILE.parent.mkdir(parents=True, exist_ok=True)
     GAME_MODE_FILE.write_text(mode + "\n")
     if current:
-        # Launch it even though the TV still calls it current: the home screen is
-        # drawn over the input rather than replacing it.
+        # Straight from the menu to the input, without KEY_EXIT, which would bring up
+        # the home screen first. The TV still calls this input current; launch it anyway.
         bff_request("launch.extsource", {"requestId": current[0]["sourceId"]})
+    else:
+        tv.send_key("KEY_EXIT", key_press_delay=MENU_DELAY)
 
 
 def cmd_game_mode(args) -> None:
@@ -407,12 +444,92 @@ def cmd_game_mode(args) -> None:
     print(f"Game Mode set to {mode}.")
 
 
-def main() -> None:
+# Seconds between keys sent by `serve`, and how long it keeps one connection: it is
+# reopened (about 0.1 s) after sitting idle, or when old, rather than risk the TV
+# having quietly dropped it.
+SERVE_KEY_DELAY = 0.03
+SERVE_IDLE, SERVE_MAX_AGE = 5, 30
+
+
+class KeySender:
+    """Sends remote keys over one connection kept open between presses, so a spin of
+    a volume dial doesn't reconnect for every click."""
+
+    def __init__(self) -> None:
+        self.tv: SamsungTVWS | None = None
+        self.opened = self.used = 0.0
+
+    def close(self) -> None:
+        if self.tv:
+            with contextlib.suppress(Exception):
+                self.tv.close()
+        self.tv = None
+
+    def send(self, key: str) -> None:
+        now = time.monotonic()
+        if now - self.used > SERVE_IDLE or now - self.opened > SERVE_MAX_AGE:
+            self.close()
+        fresh = self.tv is None
+        try:
+            self._send(key)
+        except (OSError, ConnectionFailure, websocket_error()):
+            self.close()
+            if fresh:
+                raise
+            self._send(key)  # the kept connection had gone; once more on a new one
+        self.used = time.monotonic()
+
+    def _send(self, key: str) -> None:
+        if self.tv is None:
+            tv = connect(timeout=2)
+            tv.open()
+            self.tv, self.opened = tv, time.monotonic()
+            remember_mac()
+        self.tv.send_key(key, key_press_delay=SERVE_KEY_DELAY)
+
+
+def websocket_error() -> type[Exception]:
+    import websocket  # installed with samsungtvws
+
+    return websocket.WebSocketException
+
+
+def cmd_serve(_args) -> None:
+    """Run commands from stdin, one per line and written as on the command line
+    ("key KEY_VOLUP", "hdmi 2"). Answers each with a line of JSON: ok, and message."""
+    parser = build_parser()
+    keys = KeySender()
+    for line in sys.stdin:
+        words = line.split()
+        if not words:
+            continue
+        output = io.StringIO()
+        ok = True
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            try:
+                if words[0] == "key" and len(words) == 2:
+                    keys.send(words[1])
+                else:
+                    args = parser.parse_args(words)
+                    args.func(args)
+            except SystemExit as e:
+                ok = not e.code
+                if isinstance(e.code, str):
+                    print(e.code)
+            except Exception as e:
+                ok = False
+                print(f"{type(e).__name__}: {e}")
+        print(json.dumps({"ok": ok, "message": output.getvalue().strip()}), flush=True)
+
+
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Control a Samsung TV over the network.")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("info").set_defaults(func=cmd_info)
     sub.add_parser("on").set_defaults(func=cmd_on)
     sub.add_parser("off").set_defaults(func=cmd_off)
+    sub.add_parser("power-toggle").set_defaults(func=cmd_power_toggle)
+    sub.add_parser("serve").set_defaults(func=cmd_serve)
     hdmi = sub.add_parser("hdmi")
     hdmi.add_argument("number", type=int, choices=[1, 2, 3, 4])
     hdmi.set_defaults(func=cmd_hdmi)
@@ -426,7 +543,11 @@ def main() -> None:
     game = sub.add_parser("game-mode")
     game.add_argument("mode", choices=["on", "off", "toggle"])
     game.set_defaults(func=cmd_game_mode)
-    args = parser.parse_args()
+    return parser
+
+
+def main() -> None:
+    args = build_parser().parse_args()
     require_tv_ip()
     pin_traffic_to_interface(TV_IFACE)
     try:

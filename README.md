@@ -1,7 +1,7 @@
 # pi-desk-controller
 
 Control the things on a desk from one USB shortcut remote plugged into a
-Raspberry Pi: a Samsung TV over HDMI-CEC and the local network, and a Logitech
+Raspberry Pi: a Samsung TV over the local network, and a Logitech
 Litra light over USB (see [Shortcut keyboard](#shortcut-keyboard)). The TV can
 also be driven from the command line with
 [`samsungtvws`](https://github.com/xchwarze/samsung-tv-ws-api), over the local
@@ -104,8 +104,8 @@ uv run tv game-mode on  # Game Mode on, off, or toggle between them
 `game-mode` steps through the TV's settings menu (Menu > Advanced Features >
 Game Mode Settings > Game Mode), since there is no remote key or API call for it:
 Samsung's Game key only ever sets Auto, which reacts to consoles but not PCs. It
-takes about eight seconds and the menu flashes up on screen; leaving the menu
-lands on the home screen, so it then switches back to the input that was showing. The TV can't be
+takes about four seconds and the menu flashes up on screen; it then
+switches straight back to the input that was showing. The TV can't be
 asked what Game Mode is set to, so `toggle` remembers the last setting in
 `~/.config/samsungtv/game-mode`; if it gets out of step, run `on` or `off`
 once. Change `GAME_MODE_MENU_KEYS` in `tv.py` if a firmware update moves the
@@ -139,19 +139,19 @@ uv run tv info
 | Variable        | Default            | Meaning                                                      |
 | --------------- | ------------------ | ------------------------------------------------------------ |
 | `TV_IP`         | **required**       | The TV's address. Nothing runs without it.                    |
-| `TV_MAC`        | **required for `on`** | The TV's wired MAC. `tv info` prints it.                   |
-| `TV_BROADCAST`  | `255.255.255.255`  | Where the Wake-on-LAN packet goes.                            |
+| `TV_MAC`        | last one seen      | The TV's wired MAC, for `on`. Remembered whenever the TV is seen on. |
+| `TV_BROADCAST`  | `255.255.255.255`, or `169.254.255.255` for a link-local TV | Where the Wake-on-LAN packet goes. |
 | `TV_IFACE`      | unset              | macOS only: pin traffic to this port, e.g. `en9`, past a VPN. |
 | `TV_STEP_DELAY` | `1.5`              | Seconds between key presses when stepping through sources.    |
 | `TV_DEBUG`      | unset              | Set to any value to print the quick-settings channel traffic. |
-| `TV_MENU_DELAY` | `0.15`             | Seconds between arrow presses in the settings menu (`game-mode`). |
-| `TV_MENU_OPEN_DELAY` | `0.8`         | Seconds to wait after a key that opens a menu, before the next press. |
+| `TV_MENU_DELAY` | `0.1`              | Seconds between arrow presses in the settings menu (`game-mode`). |
+| `TV_MENU_OPEN_DELAY` | `0.6`          | Seconds to wait after a key that opens a menu, before the next press, where `GAME_MODE_MENU_KEYS` gives no time of its own. |
 | `TV_KEYBOARD`   | XP-Pen remote      | Keyboard only: input devices to read, a glob under `/dev/input/by-id/`; all matches are read. |
-| `TV_CEC_DEVICE` | `/dev/cec0`        | Keyboard only: CEC device for the HDMI port the TV is on.     |
-| `TV_CEC_NAME`   | `Raspberry Pi`     | Keyboard only: name the TV shows for the Pi.                  |
+| `TV_CEC_DEVICE` | `/dev/cec0`        | Keyboard only: CEC device for the fallback; empty for no fallback. |
+| `TV_CEC_NAME`   | `Raspberry Pi`     | Keyboard only: name the TV shows for the Pi while it uses CEC. |
 | `TV_UNASSIGNED_BUTTON` | `mute`      | Keyboard only: what the dial's centre button does; empty for nothing. |
-| `TV_COMMAND`    | `.venv/bin/tv`     | Keyboard only: the `tv` command used for Game Mode.           |
-| `TV_LIGHT_LUMENS` | `120`            | Keyboard only: brightness the light button turns a Litra on at (20-250). |
+| `TV_COMMAND`    | `.venv/bin/tv`     | Keyboard only: the `tv` command that reaches the TV.          |
+| `TV_LIGHT_LUMENS` | `105`            | Keyboard only: brightness the light button turns a Litra on at (20-250). |
 | `TV_PAUSE_SECONDS` | `5`             | Keyboard only: how long the pause button ignores TV commands. |
 
 Set `TV_IFACE` on macOS if an always-on VPN swallows the route to the TV: the
@@ -181,26 +181,23 @@ Linux lists as "Hanvon Ugee Shortcut Remote".
 | Button              | Ctrl + N           | Switch to HDMI 4              |
 | Button              | Ctrl + Z           | Game Mode: on if off, off if on |
 | Button              | Ctrl + Shift + Z   | Pause: stop all TV commands for 5 s |
-| Button              | Space              | Litra light: on at 120 lm, or off |
+| Button              | Space              | Litra light: on at 105 lm, or off |
 
 The "Sends" column is what the remote sends out of the box, which is how
 `keyboard.py` tells the buttons apart; reassigning them in XP-Pen's own
 software changes it.
 
-Power asks the TV whether it is on before sending standby or wake, which is
-more reliable than CEC's own power-toggle button. The TV doesn't always answer
-that over CEC, so when it stays silent the question goes over the network
-instead, if `TV_IP` is set. Input switching announces the
-chosen port's address as the active source, and the TV follows that whether or
-not the device on that port speaks CEC.
+The TV is controlled over the network.
+It needs `TV_IP` set, the Pi paired with the TV, and `uv sync` run next to
+`keyboard.py`. It keeps one `tv serve` running and feeds it commands, which holds
+a connection open between presses so that the dial keeps up. Power asks the TV
+whether it is on, then presses its power key or wakes it with Wake-on-LAN.
 
-It talks to the TV over HDMI-CEC through the HDMI cable the Pi already uses,
-not over the network, so none of the TV setup above is needed for it: no
-`TV_IP`, no IP Remote, no Allow prompt. The exceptions are Game Mode, which
-CEC can't reach, and the `back` action (not on a button by default), which the
-TV ignores over CEC in its own menus: they run `tv game-mode toggle` and
-`tv key KEY_RETURN` over the network, so they need `TV_IP` set, the Pi paired with the TV, and `uv sync` run
-next to `keyboard.py`. Back takes about a second that way.
+If the network doesn't work, volume, mute, power and input switching fall back to
+HDMI-CEC, through the HDMI cable. That needs Anynet+ (Samsung's name for CEC) on
+on the TV and `cec-ctl` (`sudo apt install v4l-utils`). The Pi registers on CEC
+only while it is falling back, and leaves once the network works again. Game
+Mode and Back have no fallback.
 
 The pause button is for when presses pile up or a Game Mode menu walk goes
 wrong: it drops every TV command still waiting, stops the one running (the
@@ -210,11 +207,10 @@ The light button keeps working.
 While `keyboard.py` is not running, the remote is just a keyboard, and its
 buttons reach whatever window has focus. In a terminal the Game Mode button's
 Ctrl + Z suspends the program running there (`fg` brings it back), and the
-power button's Ctrl + S freezes the terminal's output (Ctrl + Q undoes it). Samsung calls CEC Anynet+, and it is on
-by default. It uses only the Python standard library plus `cec-ctl`, which
-ships with Raspberry Pi OS (`sudo apt install v4l-utils` elsewhere).
+power button's Ctrl + S freezes the terminal's output (Ctrl + Q undoes it).
 
 ```sh
+export TV_IP=192.168.1.50
 python3 keyboard.py           # run it
 python3 keyboard.py --learn   # also print key releases and raw HID reports
 ```
@@ -228,14 +224,15 @@ waits for the keyboard to come back.
 
 Every key press is printed as it arrives, to the millisecond, with the
 command it triggers, and each command sent to the TV is printed with how long
-it waited behind earlier ones and how long CEC took. To bind another button,
+it waited behind earlier ones, how long it took, and `FAILED` if the TV could
+not be reached. Volume and mute presses stuck for over 2 seconds are dropped. To bind another button,
 press it, and add the modifiers and key code it prints
 (`pressed ctrl+keypad+ (code 78)`) to `BINDINGS` at the top of `keyboard.py`.
 A button that sends a modifier on its own (`tapped left shift alone (code
 42)`) is bound with no modifiers held, and acts when it is let go. `ACTIONS`
 lists what a binding can do: volume, mute, back, power, `hdmi-1` to `hdmi-4`,
-`game-mode` and `light-toggle`, plus `pause`;
-`press()` sends any other TV remote button `cec-ctl` knows as a `ui-cmd`.
+`game-mode` and `light-toggle`, plus `pause`; add a line calling
+`tv_command("key", "KEY_NAME")` for any other TV remote key.
 
 The dial's centre button has no key assigned in the remote, so Linux sees no
 key press from it at all. The remote only sends an empty keyboard report on its
@@ -244,9 +241,8 @@ report that does not end a key press is the centre button.
 `UNASSIGNED_BUTTON` (or `TV_UNASSIGNED_BUTTON`) sets what it does; empty turns
 it off.
 
-The user running it needs the `input` group to read the keyboard and the
-`video` group for `/dev/cec0`. The default Raspberry Pi OS user has both. The
-raw HID channel is root-only by default, so install the udev rule once to let
+The user running it needs the `input` group to read the keyboard, and the `video`
+group for the CEC fallback. The default Raspberry Pi OS user has both. The raw HID channel is root-only by default, so install the udev rule once to let
 the `input` group read it too:
 
 ```sh
@@ -273,7 +269,7 @@ press brings it back in step.
 
 ```sh
 sudo rsync -a --exclude .venv ./ /opt/pi-desk-controller/
-(cd /opt/pi-desk-controller && sudo uv sync)  # the `tv` command, for Game Mode
+(cd /opt/pi-desk-controller && sudo uv sync)  # the `tv` command
 sudo cp deploy/70-xppen-shortcut-remote.rules deploy/71-logitech-litra.rules /etc/udev/rules.d/
 sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=hidraw
 sudo cp deploy/pi-desk-controller.service /etc/systemd/system/
@@ -281,6 +277,5 @@ sudo systemctl enable --now pi-desk-controller
 journalctl -u pi-desk-controller -f
 ```
 
-Change `User=` in the unit if the Pi's user is not `pi`, and set `TV_IP` in it
-for the Game Mode button. The pairing token is read from that user's
+Change `User=` in the unit if the Pi's user is not `pi`, and set `TV_IP` in it. The pairing token is read from that user's
 `~/.config/samsungtv/token`.
